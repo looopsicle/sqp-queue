@@ -1363,88 +1363,80 @@ export default function VisitorPortalApp() {
   // 1. HOME SCREEN (Figma 28:3584 — Warm Cream #FFF4DC Canvas, Profile Icon, Ticket Carousel)
   // ============================================================================
   const renderHomeScreen = () => (
-    <div className="w-full min-h-dvh md:min-h-[calc(100dvh-4rem)] pb-28 bg-[#FFF4DC]">
-      {/* Top Hero Banner with Top-Left Title, Top-Right Profile + Lang, Convex Warm Cream Curve */}
-      <div className="relative w-full overflow-hidden lg:rounded-t-[32px] lg:mt-4">
-        <div
-          className={`relative w-full ${
-            isMultiColumnLayout ? "h-[295px] md:h-[330px]" : "h-[268px]"
-          }`}
-        >
-          <img
-            src="/assets/visitor/hero-bg.png"
-            alt="Scientia Square Park"
-            fetchPriority="high"
-            width={1200}
-            height={330}
-            className="w-full h-full object-cover"
-          />
-          <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-black/10 to-black/15" />
+    <div className="w-full min-h-dvh md:min-h-[calc(100dvh-4rem)] pb-28 md:pb-14 bg-[#FFF4DC]">
+      {/* Top Hero Banner with Top-Left Title, Mobile-Only Profile + Lang, Convex Warm Cream Curve */}
+      <div className="w-full md:max-w-6xl md:mx-auto md:px-8 md:pt-7">
+        <div className="relative w-full overflow-hidden md:rounded-[28px] md:shadow-sm">
+          <div className="relative w-full h-[268px] md:h-[320px]">
+            <img
+              src="/assets/visitor/hero-bg.png"
+              alt="Scientia Square Park"
+              fetchPriority="high"
+              width={1200}
+              height={330}
+              className="w-full h-full object-cover object-[center_28%]"
+            />
+            <div className="absolute inset-0 bg-gradient-to-b from-black/45 via-black/15 to-black/25" />
 
-          {/* Top Bar inside Hero: Hero Headline + Profile Icon & Lang Toggle */}
-          <div className="absolute top-6 left-5 right-5 md:top-8 md:left-8 md:right-8 flex items-start justify-between gap-3 z-10 text-white">
-            <div>
-              <h1 className="font-extrabold text-[28px] md:text-[36px] leading-[1.12] tracking-tight drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
-                {copy.home.heroTitle}
-              </h1>
-              <p className="font-medium text-[15px] md:text-[18px] text-white/95 leading-[1.28] mt-1.5 drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)]">
-                {copy.home.heroSubtitleLine1}
-                <br />
-                {copy.home.heroSubtitleLine2}
-              </p>
-            </div>
+            {/* Top Bar inside Hero: Hero Headline + Mobile-Only Profile Icon & Lang Toggle */}
+            <div className="absolute top-6 left-5 right-5 md:top-9 md:left-9 md:right-9 flex items-start justify-between gap-3 z-10 text-white">
+              <div>
+                <h1 className="font-extrabold text-[28px] md:text-[38px] leading-[1.12] tracking-tight drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
+                  {copy.home.heroTitle}
+                </h1>
+                <p className="font-medium text-[15px] md:text-[18px] text-white/95 leading-[1.28] mt-1.5 drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)]">
+                  {copy.home.heroSubtitleLine1}
+                  <br />
+                  {copy.home.heroSubtitleLine2}
+                </p>
+              </div>
 
-            <div className="flex items-center gap-2 shrink-0">
-              <VisitorLangToggle
-                lang={lang}
-                onChange={handleLanguageChange}
-                variant="glass"
-              />
-              <button
-                type="button"
-                aria-label={copy.home.profileAria}
-                onClick={() => {
-                  setProfileSubView("main");
-                  setActiveScreen("profile");
-                }}
-                className="w-[40px] h-[40px] rounded-full bg-white/95 hover:bg-white text-[#4D8B45] shadow-md flex items-center justify-center transition-transform hover:scale-105 cursor-pointer"
-              >
-                <svg
-                  className="w-6 h-6"
-                  viewBox="0 0 24 24"
-                  fill="currentColor"
-                  aria-hidden="true"
+              <div className="flex md:hidden items-center gap-2 shrink-0">
+                <VisitorLangToggle
+                  lang={lang}
+                  onChange={handleLanguageChange}
+                  variant="glass"
+                />
+                <button
+                  type="button"
+                  aria-label={copy.home.profileAria}
+                  onClick={() => {
+                    setProfileSubView("main");
+                    setActiveScreen("profile");
+                  }}
+                  className="w-[40px] h-[40px] rounded-full bg-white/95 hover:bg-white text-[#4D8B45] shadow-md flex items-center justify-center transition-transform hover:scale-105 cursor-pointer"
                 >
-                  <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2m0 3.5a3.25 3.25 0 1 1-3.25 3.25A3.25 3.25 0 0 1 12 5.5m0 14a7.7 7.7 0 0 1-5.8-2.64c.03-1.92 3.87-2.98 5.8-2.98s5.77 1.06 5.8 2.98A7.7 7.7 0 0 1 12 19.5" />
-                </svg>
-              </button>
+                  <svg
+                    className="w-6 h-6"
+                    viewBox="0 0 24 24"
+                    fill="currentColor"
+                    aria-hidden="true"
+                  >
+                    <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2m0 3.5a3.25 3.25 0 1 1-3.25 3.25A3.25 3.25 0 0 1 12 5.5m0 14a7.7 7.7 0 0 1-5.8-2.64c.03-1.92 3.87-2.98 5.8-2.98s5.77 1.06 5.8 2.98A7.7 7.7 0 0 1 12 19.5" />
+                  </svg>
+                </button>
+              </div>
             </div>
-          </div>
 
-          {/* Convex Warm Cream Arch at Bottom of Hero (Figma 93:32682 hero-curve.svg) */}
-          <div className="absolute -bottom-7 left-[-10%] right-[-10%] h-14 bg-[#FFF4DC] rounded-t-[50%] z-10" />
+            {/* Convex Warm Cream Arch at Bottom of Hero (Mobile only) */}
+            <div className="md:hidden absolute -bottom-7 left-[-10%] right-[-10%] h-14 bg-[#FFF4DC] rounded-t-[50%] z-10" />
+          </div>
         </div>
       </div>
 
-      {/* Main Content Layout: 1-column Mobile, 2-column Tablet/Desktop */}
-      <div
-        className={`relative z-20 -mt-1 px-5 lg:px-0 ${
-          isMultiColumnLayout
-            ? "grid grid-cols-1 md:grid-cols-12 gap-8 items-start"
-            : "space-y-6"
-        }`}
-      >
-        {/* Column 1: Your Ticket Horizontal Carousel (Figma 28:3584 Frame 17) */}
-        <section className={isMultiColumnLayout ? "md:col-span-5" : ""}>
-          <div className="flex items-center justify-between gap-2 mb-3">
-            <h2 className="font-bold text-[17px] md:text-[19px] text-[#1E1E1E]">
+      {/* Main Content Layout: 1-column Mobile, Full-Width Stacked Desktop */}
+      <div className="relative z-20 -mt-1 md:mt-8 max-w-6xl mx-auto px-5 md:px-8 space-y-7 md:space-y-9">
+        {/* Section 1: Your Ticket */}
+        <section>
+          <div className="flex items-center justify-between gap-2 mb-3 md:mb-4">
+            <h2 className="font-bold text-[17px] md:text-[20px] text-[#1E1E1E]">
               {copy.home.yourTicketHeading}
             </h2>
             <div className="flex items-center gap-2">
               <button
                 type="button"
                 onClick={() => openScannerModal("qr-claim")}
-                className="inline-flex items-center gap-1 bg-[#E8EFD9] hover:bg-[#dce7c6] text-[#4D8B45] font-bold text-[11.5px] px-3 py-1.5 rounded-full transition-colors cursor-pointer"
+                className="inline-flex md:hidden items-center gap-1 bg-[#E8EFD9] hover:bg-[#dce7c6] text-[#4D8B45] font-bold text-[11.5px] px-3 py-1.5 rounded-full transition-colors cursor-pointer"
               >
                 <span>📷 {copy.home.scanQrButton}</span>
               </button>
@@ -1454,7 +1446,7 @@ export default function VisitorPortalApp() {
                   setTicketsTab("my-tickets");
                   setActiveScreen("tickets");
                 }}
-                className="text-[12.5px] font-bold text-[#4D8B45] hover:underline cursor-pointer"
+                className="text-[12.5px] md:text-[13.5px] font-bold text-[#4D8B45] hover:underline cursor-pointer"
               >
                 {copy.home.seeAll} ({tickets.length})
               </button>
@@ -1462,17 +1454,19 @@ export default function VisitorPortalApp() {
           </div>
 
           {tickets.length === 0 ? (
-            <div className="bg-[#F6F9F2] border border-[#E2EAD9] rounded-[20px] p-6 text-center">
-              <p className="font-bold text-[15px] text-[#263B29]">
-                {copy.home.noTicketsTitle}
-              </p>
-              <p className="text-[12.5px] text-[#6B665C] mt-1">
-                {copy.home.noTicketsDesc}
-              </p>
+            <div className="bg-[#FAFDF6] border border-[#E2EAD9] rounded-[20px] p-6 md:px-7 md:py-5 text-center md:text-left md:flex md:items-center md:justify-between md:gap-6 shadow-xs">
+              <div>
+                <p className="font-bold text-[15px] md:text-[16px] text-[#263B29]">
+                  {copy.home.noTicketsTitle}
+                </p>
+                <p className="text-[12.5px] md:text-[13.5px] text-[#6B665C] mt-1">
+                  {copy.home.noTicketsDesc}
+                </p>
+              </div>
               <button
                 type="button"
                 onClick={() => openScannerModal("qr-claim")}
-                className="mt-3.5 bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-[12.5px] px-5 py-2.5 rounded-full cursor-pointer shadow-xs"
+                className="mt-3.5 md:mt-0 shrink-0 bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-[12.5px] md:text-[13.5px] px-5 py-2.5 rounded-full cursor-pointer shadow-xs transition-colors"
               >
                 {copy.home.scanQrButton}
               </button>
@@ -1486,13 +1480,13 @@ export default function VisitorPortalApp() {
           )}
         </section>
 
-        {/* Column 2: Explore Attractions */}
-        <section className={isMultiColumnLayout ? "md:col-span-7" : ""}>
-          <h2 className="font-bold text-[17px] md:text-[19px] text-[#1E1E1E] mb-3">
+        {/* Section 2: Explore Attractions */}
+        <section>
+          <h2 className="font-bold text-[17px] md:text-[20px] text-[#1E1E1E] mb-3 md:mb-4">
             {copy.home.exploreHeading}
           </h2>
 
-          <div className="space-y-5">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 md:gap-6">
             {(
               [
                 "sqp-express",
@@ -1506,14 +1500,14 @@ export default function VisitorPortalApp() {
                 <div
                   key={attr.id}
                   onClick={() => openAttractionDetail(attr.id)}
-                  className="group relative h-[205px] md:h-[225px] w-full rounded-[22px] overflow-hidden shadow-sm hover:shadow-md transition-all cursor-pointer bg-[#E8EFD9]"
+                  className="group relative h-[205px] md:h-[270px] w-full rounded-[22px] overflow-hidden shadow-sm hover:shadow-md transition-all cursor-pointer bg-[#E8EFD9]"
                 >
                   <img
                     src={attr.cardImage}
                     alt={attr.name}
                     loading="lazy"
                     width={640}
-                    height={225}
+                    height={270}
                     className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
                   />
                   {(opStatus !== "BUKA" ||
@@ -1538,9 +1532,9 @@ export default function VisitorPortalApp() {
                   )}
 
                   {/* Overlaid White Rounded Info Card at Bottom */}
-                  <div className="absolute bottom-2.5 left-2.5 right-2.5 bg-white rounded-[18px] px-4 py-3 shadow-xs flex items-center justify-between gap-3">
+                  <div className="absolute bottom-2.5 left-2.5 right-2.5 md:bottom-3 md:left-3 md:right-3 bg-white rounded-[18px] px-4 py-3 shadow-xs flex items-center justify-between gap-3">
                     <div className="min-w-0 flex-1">
-                      <h3 className="font-bold text-[15.5px] md:text-[16.5px] text-[#263B29] leading-tight truncate">
+                      <h3 className="font-bold text-[15.5px] md:text-[16px] text-[#263B29] leading-tight truncate">
                         {attr.name}
                       </h3>
                       <div className="mt-1 space-y-0.5 text-[11.5px] text-[#6B665C]">
@@ -1558,7 +1552,7 @@ export default function VisitorPortalApp() {
                             alt=""
                             className="w-3.5 h-3.5 shrink-0"
                           />
-                          <span className="font-medium text-[#6B665C]">
+                          <span className="font-medium text-[#6B665C] truncate">
                             {attr.shortPrice}
                           </span>
                         </div>
@@ -1599,9 +1593,9 @@ export default function VisitorPortalApp() {
         : copy.detail.viewMyTicket;
 
     return (
-      <div className="w-full pb-28 bg-white">
+      <div className="w-full pb-28 md:pb-12 bg-white md:max-w-4xl md:mx-auto md:my-7 md:rounded-[28px] md:shadow-sm md:border md:border-[#E5ECE1] md:overflow-hidden">
         {/* Top Hero Image + Back Button */}
-        <div className="relative w-full h-[250px] md:h-[300px] lg:rounded-t-[28px] overflow-hidden">
+        <div className="relative w-full h-[250px] md:h-[320px] overflow-hidden">
           <img
             src={attr.heroImage}
             alt={attr.name}
@@ -2028,7 +2022,7 @@ export default function VisitorPortalApp() {
     };
 
     return (
-      <div className="relative w-full min-h-dvh md:min-h-[calc(100dvh-4rem)] pb-32 overflow-hidden">
+      <div className="relative w-full min-h-dvh md:min-h-[calc(100dvh-4rem)] pb-32 md:pb-12 md:pt-4 overflow-hidden">
         {/* Full-bleed Blurred Park Backdrop (Figma 62:15900 / 288:4254) */}
         <img
           src="/assets/visitor/queue-backdrop.png"
@@ -2345,7 +2339,7 @@ export default function VisitorPortalApp() {
     const isMyTickets = ticketsTab === "my-tickets";
 
     return (
-      <div className="w-full px-5 lg:px-8 pt-6 pb-28 max-w-xl mx-auto bg-white">
+      <div className="w-full px-5 md:px-8 pt-6 pb-28 md:pb-10 max-w-xl md:max-w-3xl mx-auto bg-white md:my-7 md:rounded-[28px] md:shadow-sm md:border md:border-[#E5ECE1]">
         {/* Top Segmented Pill Toggle */}
         <div className="mx-auto w-full max-w-[270px] h-[48px] bg-[#E8EBE5] rounded-full p-1 flex items-center">
           <button
@@ -2520,7 +2514,7 @@ export default function VisitorPortalApp() {
     const isProfileMain = profileSubView === "main";
 
     return (
-      <div className="w-full pb-28 max-w-md mx-auto bg-[#FFF9EC] min-h-dvh md:min-h-[calc(100dvh-4rem)] lg:rounded-[28px] lg:overflow-hidden">
+      <div className="w-full pb-28 md:pb-10 max-w-md md:max-w-lg mx-auto bg-[#FFF9EC] min-h-dvh md:min-h-0 md:my-7 md:rounded-[28px] md:shadow-sm md:border md:border-[#EADFCB] md:overflow-hidden">
         {/* Main Profile Hero & Curved Arch (#FFF9EC per Figma profile-curve.svg 398:1117) */}
         {isProfileMain && (
           <>
@@ -3404,11 +3398,11 @@ export default function VisitorPortalApp() {
     );
   };
 
-  // Floating Bottom Navigation Pill (#4D8B45)
+  // Floating Bottom Navigation Pill (#4D8B45 — mobile only)
   const renderBottomNav = () => (
     <nav
       aria-label={copy.nav.primaryAria}
-      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[335px] max-w-[92vw] h-[64px] bg-[#4D8B45] rounded-full shadow-[0px_6px_16px_rgba(0,0,0,0.25)] px-8 flex items-center justify-between"
+      className="md:hidden fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[335px] max-w-[92vw] h-[64px] bg-[#4D8B45] rounded-full shadow-[0px_6px_16px_rgba(0,0,0,0.25)] px-8 flex items-center justify-between"
     >
       <button
         type="button"
@@ -3475,35 +3469,38 @@ export default function VisitorPortalApp() {
   );
 
   return (
-    <div className="min-h-screen flex flex-col bg-white text-[#263B29]">
+    <div
+      className={`min-h-screen flex flex-col text-[#263B29] ${
+        activeScreen === "home"
+          ? "bg-[#FFF4DC]"
+          : "bg-white md:bg-[#F7F9F5]"
+      }`}
+    >
       {/* Desktop / Tablet Top Bar (shown when inside Visitor portal) */}
       {showFloatingNav && (
         <header className="hidden md:block sticky top-0 z-50 bg-[#263B29] text-white border-b border-white/10 shadow-sm">
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2">
-            <div className="flex items-center gap-3">
+          <div className="max-w-6xl mx-auto px-6 md:px-8 h-16 flex items-center justify-between gap-4">
+            <div className="flex items-center gap-5">
               <button
                 type="button"
                 onClick={() => setActiveScreen("home")}
-                className="flex items-center gap-2.5 text-left cursor-pointer"
+                aria-label="SQP Park Home"
+                className="flex items-center cursor-pointer shrink-0"
               >
-                <div className="w-9 h-9 rounded-xl bg-[#4D8B45] flex items-center justify-center font-extrabold text-[#F2C94C] text-[15px]">
-                  SQP
-                </div>
-                <div>
-                  <p className="font-bold text-[14px] leading-tight text-white">
-                    Scientia Square Park
-                  </p>
-                  <p className="text-[11px] text-[#A8C943] font-medium">
-                    {holderDisplayName}
-                  </p>
-                </div>
+                <img
+                  src="/assets/worker/sqp-park-logo.png"
+                  alt="SQP Park"
+                  width={126}
+                  height={42}
+                  className="h-9 w-auto object-contain"
+                />
               </button>
 
-              <div className="hidden lg:flex items-center gap-1 ml-4 bg-white/5 p-1 rounded-full">
+              <div className="flex items-center gap-1 bg-white/5 p-1 rounded-full">
                 <button
                   type="button"
                   onClick={() => setActiveScreen("home")}
-                  className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-colors cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-full text-[12.5px] font-bold transition-colors cursor-pointer ${
                     activeScreen === "home"
                       ? "bg-[#4D8B45] text-white"
                       : "text-[#E8EFD9] hover:bg-white/10"
@@ -3513,19 +3510,8 @@ export default function VisitorPortalApp() {
                 </button>
                 <button
                   type="button"
-                  onClick={() => openAttractionDetail(selectedAttractionId)}
-                  className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-colors cursor-pointer ${
-                    activeScreen === "attraction-detail"
-                      ? "bg-[#4D8B45] text-white"
-                      : "text-[#E8EFD9] hover:bg-white/10"
-                  }`}
-                >
-                  {currentAttraction.name}
-                </button>
-                <button
-                  type="button"
                   onClick={() => setActiveScreen("tickets")}
-                  className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-colors cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-full text-[12.5px] font-bold transition-colors cursor-pointer ${
                     activeScreen === "tickets"
                       ? "bg-[#4D8B45] text-white"
                       : "text-[#E8EFD9] hover:bg-white/10"
@@ -3539,7 +3525,7 @@ export default function VisitorPortalApp() {
                     setProfileSubView("main");
                     setActiveScreen("profile");
                   }}
-                  className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-colors cursor-pointer ${
+                  className={`px-3.5 py-1.5 rounded-full text-[12.5px] font-bold transition-colors cursor-pointer ${
                     activeScreen === "profile"
                       ? "bg-[#4D8B45] text-white"
                       : "text-[#E8EFD9] hover:bg-white/10"
@@ -3550,28 +3536,22 @@ export default function VisitorPortalApp() {
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex items-center gap-2.5">
               <VisitorLangToggle
                 lang={lang}
                 onChange={handleLanguageChange}
               />
-              <Link
-                href="/worker"
-                className="bg-[#A8C943] hover:bg-[#97b838] text-[#183F2A] font-extrabold text-[11.5px] px-3 py-1.5 rounded-full shadow-xs transition-colors flex items-center gap-1"
-              >
-                <span>🎟️ {copy.nav.workerQrPill}</span>
-              </Link>
               <button
                 type="button"
                 onClick={() => openScannerModal("qr-claim")}
-                className="bg-[#F2C94C] hover:bg-[#e5ba38] text-[#263B29] font-extrabold text-[11.5px] px-3 py-1.5 rounded-full shadow-xs cursor-pointer transition-colors flex items-center gap-1.5"
+                className="bg-[#F2C94C] hover:bg-[#e5ba38] text-[#263B29] font-extrabold text-[12px] px-3.5 py-1.5 rounded-full shadow-xs cursor-pointer transition-colors flex items-center gap-1.5"
               >
                 <span>📷 {copy.home.scanQrButton}</span>
               </button>
               <button
                 type="button"
                 onClick={() => setShowLogoutModal(true)}
-                className="bg-white/10 hover:bg-white/20 text-white font-bold text-[11.5px] px-3 py-1.5 rounded-full cursor-pointer transition-colors"
+                className="bg-white/10 hover:bg-white/20 text-white font-bold text-[12px] px-3.5 py-1.5 rounded-full cursor-pointer transition-colors"
               >
                 {isSyncingDb ? "..." : holderDisplayName}
               </button>
@@ -3674,7 +3654,7 @@ export default function VisitorPortalApp() {
             }}
           />
         ) : (
-          <div className="w-full md:max-w-6xl md:mx-auto md:px-4 lg:px-6">
+          <div className="w-full">
             {activeScreen === "home" && renderHomeScreen()}
             {activeScreen === "attraction-detail" &&
               renderAttractionDetailScreen()}
