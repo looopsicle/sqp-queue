@@ -9,12 +9,21 @@ import {
   RIDE_METADATA,
   formatParkCloseLabelWib,
   getWibDayBoundsUtc,
+  getWibParts,
+  hashPassword,
   isPastParkCloseWib,
   isQrCapableAttraction,
   isQrExpired,
   isValidAttractionId,
   resolveParticipantCapConfig,
 } from "../../lib/workerRules.js";
+import {
+  AttractionProfileItem,
+  createCustomAttraction,
+  deleteCustomAttraction,
+  getAttractionCatalog,
+  upsertAttractionProfile,
+} from "../../lib/superAdminCatalog.js";
 import {
   ParkTicketingSettings,
   getParkTicketingSettings,
@@ -115,10 +124,33 @@ function formatTicketingPolicy(settings: ParkTicketingSettings) {
   };
 }
 
-async function buildAttractionSummary(attrId: AttractionId, origin: string) {
-  const [rideCfg, snapshot, qrs, freePassCount] = await Promise.all([
+async function buildAttractionSummary(
+  attrId: string,
+  origin: string,
+  profileOverride?: AttractionProfileItem
+) {
+  const [
+    rideCfg,
+    snapshot,
+    qrs,
+    freePassCount,
+    activeStaffCount,
+    totalServed,
+    totalCancelled,
+    totalQueuedAllTime,
+  ] = await Promise.all([
     prisma.rideOperationalConfig.findUnique({ where: { id: attrId } }),
-    getRideQueueSnapshot(attrId),
+    isValidAttractionId(attrId)
+      ? getRideQueueSnapshot(attrId)
+      : Promise.resolve({
+          attractionId: attrId as AttractionId,
+          operationalStatus: "BUKA" as RideOperationalStatus,
+          activeBatchCode: `${attrId.slice(0, 1).toUpperCase()}1`,
+          nextBatchCode: `${attrId.slice(0, 1).toUpperCase()}2`,
+          waitingBatchCount: 0,
+          calledCount: 0,
+          entries: [],
+        }),
     isQrCapableAttraction(attrId)
       ? listWorkerQrTicketsWithPng(origin, attrId)
       : Promise.resolve([]),
@@ -127,23 +159,85 @@ async function buildAttractionSummary(attrId: AttractionId, origin: string) {
           where: { attractionId: "wall-climbing", queueStatus: { not: "used" } },
         })
       : Promise.resolve(0),
+    prisma.staffAccount.count({
+      where: { assignedAttractionId: attrId, isActive: true },
+    }),
+    prisma.workerQueueEntry.count({
+      where: { attractionId: attrId, status: "COMPLETED" },
+    }),
+    prisma.workerQueueEntry.count({
+      where: { attractionId: attrId, status: "MISSED" },
+    }),
+    prisma.workerQueueEntry.count({
+      where: { attractionId: attrId },
+    }),
   ]);
 
-  const capCfg = resolveParticipantCapConfig(attrId, rideCfg ?? undefined);
-  const meta = ATTRACTION_META[attrId];
+  const capCfg = isValidAttractionId(attrId)
+    ? resolveParticipantCapConfig(attrId, rideCfg ?? undefined)
+    : {
+        capMode: "per-ride" as const,
+        maxParticipantsCap: rideCfg?.maxParticipantsCap ?? profileOverride?.capacity ?? 100,
+      };
+  const coreMeta = isValidAttractionId(attrId)
+    ? ATTRACTION_META[attrId]
+    : undefined;
+  const name = profileOverride?.name ?? coreMeta?.name ?? rideCfg?.displayName ?? attrId;
+  const category = profileOverride?.category ?? coreMeta?.category ?? "Wahana";
+  const location = profileOverride?.location ?? coreMeta?.location ?? "Area Taman";
+  const capacity = profileOverride?.capacity ?? rideCfg?.maxParticipantsCap ?? 100;
+  const sessionDurationMin = profileOverride?.sessionDurationMin ?? 10;
+  const openTime = profileOverride?.openTime ?? "08:00";
+  const closeTime = profileOverride?.closeTime ?? "18:00";
+  const imageUrl = profileOverride?.imageUrl ?? "/assets/visitor/sqp-express.png";
+  const isCore = profileOverride?.isCore ?? isValidAttractionId(attrId);
+
+  const effectiveStatus: RideOperationalStatus = isValidAttractionId(attrId)
+    ? snapshot.operationalStatus
+    : rideCfg?.operationalStatus === "JEDA" || rideCfg?.operationalStatus === "TUTUP"
+      ? rideCfg.operationalStatus
+      : "BUKA";
+
+  const waitingCount = snapshot.waitingBatchCount;
+  const occupancyPct = capacity > 0 ? Math.min(100, Math.round((waitingCount / capacity) * 100)) : 0;
+  const estimatedWaitMinutes = Math.max(
+    sessionDurationMin,
+    Math.round((Math.max(1, waitingCount) * sessionDurationMin) / Math.max(1, capCfg.maxParticipantsCap || 10))
+  );
+  const conditionLabel =
+    effectiveStatus === "TUTUP"
+      ? "Wahana tutup"
+      : effectiveStatus === "JEDA"
+        ? "Antrean ditahan"
+        : occupancyPct >= 80
+          ? "Hampir penuh"
+          : "Normal";
 
   return {
     id: attrId,
-    name: meta.name,
-    category: meta.category,
-    location: meta.location,
-    operationalStatus: snapshot.operationalStatus,
+    name,
+    category,
+    location,
+    operationalStatus: effectiveStatus,
     maxParticipantsCap: capCfg.maxParticipantsCap,
+    capacity,
+    occupancyPct,
+    sessionDurationMin,
+    openTime,
+    closeTime,
+    imageUrl,
+    isCore,
     capMode: capCfg.capMode,
     activeBatchCode: snapshot.activeBatchCode,
     nextBatchCode: snapshot.nextBatchCode,
-    waitingCount: snapshot.waitingBatchCount,
+    waitingCount,
     calledCount: snapshot.calledCount,
+    activeStaffCount,
+    estimatedWaitMinutes,
+    conditionLabel,
+    totalServed,
+    totalCancelled,
+    totalQueuedAllTime,
     issuedQrCount: qrs.length,
     availableQrCount: qrs.filter((q) => q.status === "AVAILABLE").length,
     claimedQrCount: qrs.filter((q) => q.status === "CLAIMED").length,
@@ -178,7 +272,7 @@ async function buildReportsData(query: Request["query"]) {
     };
   }
 
-  const [logs, incidents, completedTurns, missedTurns, qrIssuedCount, wcIssuedCount] =
+  const [logs, incidents, completedTurns, missedTurns, qrIssuedCount, wcIssuedCount, catalog, allQrs, allFreePasses, allQueueEntries] =
     await Promise.all([
       prisma.workerActivityLog.findMany({
         where: {
@@ -250,7 +344,44 @@ async function buildReportsData(query: Request["query"]) {
             },
           })
         : Promise.resolve(0),
+      getAttractionCatalog(),
+      prisma.workerQrTicket.findMany({
+        ...(createdAtFilter ? { where: { createdAt: createdAtFilter } } : {}),
+        select: { attractionId: true, status: true },
+      }),
+      prisma.visitorTicket.findMany({
+        where: {
+          attractionId: "wall-climbing",
+          ...(createdAtFilter ? { createdAt: createdAtFilter } : {}),
+        },
+        select: { attractionId: true, queueStatus: true },
+      }),
+      prisma.workerQueueEntry.findMany({
+        ...(createdAtFilter ? { where: { createdAt: createdAtFilter } } : {}),
+        select: { attractionId: true, status: true },
+      }),
     ]);
+
+  const breakdownByAttraction = catalog
+    .filter((a) => !attractionFilter || a.id === attractionFilter)
+    .map((a) => {
+      const qrs = allQrs.filter((item) => item.attractionId === a.id);
+      const freePasses = allFreePasses.filter((item) => item.attractionId === a.id);
+      const qEntries = allQueueEntries.filter((item) => item.attractionId === a.id);
+      const created = qrs.length + freePasses.length + (qEntries.length > 0 && qrs.length === 0 && freePasses.length === 0 ? qEntries.length : 0);
+      const used =
+        qEntries.filter((e) => e.status === "COMPLETED").length +
+        freePasses.filter((f) => f.queueStatus === "used").length;
+      const cancelled = qEntries.filter((e) => e.status === "MISSED").length;
+      return {
+        attractionId: a.id,
+        attractionName: a.name,
+        ticketsCreated: created,
+        ticketsUsed: used,
+        ticketsCancelled: cancelled,
+        avgWaitMinutes: a.sessionDurationMin * 2,
+      };
+    });
 
   return {
     summary: {
@@ -261,6 +392,7 @@ async function buildReportsData(query: Request["query"]) {
         .length,
       resolvedIncidents: incidents.filter((i) => i.status === "RESOLVED").length,
     },
+    breakdownByAttraction,
     logs: logs.map((l) => ({
       id: l.id,
       attractionId: l.attractionId,
@@ -297,6 +429,7 @@ router.get("/dashboard", async (req: AdminAuthenticatedRequest, res: Response) =
     const origin = resolveRequestOrigin(req);
     const bounds = getWibDayBoundsUtc();
     const now = new Date();
+    const catalog = await getAttractionCatalog();
 
     const [
       attractions,
@@ -304,13 +437,15 @@ router.get("/dashboard", async (req: AdminAuthenticatedRequest, res: Response) =
       wcToday,
       activeQueueTotal,
       completedToday,
+      cancelledToday,
       pendingIncidents,
       activeGuestSessions,
       recentLogs,
+      todayQueueEntries,
       policySettings,
       weatherSettings,
     ] = await Promise.all([
-      Promise.all(ALL_ATTRACTIONS.map((id) => buildAttractionSummary(id, origin))),
+      Promise.all(catalog.map((item) => buildAttractionSummary(item.id, origin, item))),
       prisma.workerQrTicket.count({
         where: { createdAt: { gte: bounds.start, lt: bounds.end } },
       }),
@@ -329,6 +464,12 @@ router.get("/dashboard", async (req: AdminAuthenticatedRequest, res: Response) =
           createdAt: { gte: bounds.start, lt: bounds.end },
         },
       }),
+      prisma.workerQueueEntry.count({
+        where: {
+          status: "MISSED",
+          createdAt: { gte: bounds.start, lt: bounds.end },
+        },
+      }),
       prisma.workerIncidentReport.count({
         where: { status: "PENDING_SUPERVISOR" },
       }),
@@ -336,36 +477,70 @@ router.get("/dashboard", async (req: AdminAuthenticatedRequest, res: Response) =
         where: { revokedAt: null, expiresAt: { gt: now } },
       }),
       prisma.workerActivityLog.findMany({
-        include: { staffAccount: { select: { username: true } } },
+        include: { staffAccount: { select: { username: true, fullName: true } } },
         orderBy: { createdAt: "desc" },
         take: 10,
+      }),
+      prisma.workerQueueEntry.findMany({
+        where: { createdAt: { gte: bounds.start, lt: bounds.end } },
+        select: { attractionId: true, createdAt: true },
       }),
       getParkTicketingSettings(),
       getParkWeatherSettings(),
     ]);
+
+    const hours = [9, 10, 11, 12, 13, 14, 15, 16, 17];
+    const hourlyTrend = hours.map((h) => {
+      const inHour = todayQueueEntries.filter(
+        (entry) => getWibParts(entry.createdAt).hour === h
+      );
+      return {
+        hour: `${String(h).padStart(2, "0")}.00`,
+        sqpExpress: inHour.filter((e) => e.attractionId === "sqp-express").length,
+        adventureRopes: inHour.filter((e) => e.attractionId === "adventure-ropes").length,
+        wallClimbing: inHour.filter((e) => e.attractionId === "wall-climbing").length,
+        total: inHour.length,
+      };
+    });
+
+    const avgWaitMinutes =
+      attractions.length > 0
+        ? Math.round(
+            attractions.reduce((sum, a) => sum + a.estimatedWaitMinutes, 0) /
+              attractions.length
+          )
+        : 0;
 
     return res.status(200).json({
       stats: {
         ticketsToday: qrToday + wcToday,
         activeQueueTotal,
         completedToday,
+        cancelledToday,
         pendingIncidents,
         activeGuestSessions,
+        avgWaitMinutes,
+        activeAttractionsCount: attractions.filter((a) => a.operationalStatus === "BUKA").length,
+        pausedAttractionsCount: attractions.filter((a) => a.operationalStatus === "JEDA").length,
       },
+      hourlyTrend,
+      hasLiveTrendData: todayQueueEntries.length > 0,
       ticketingPolicy: formatTicketingPolicy(policySettings),
       weatherPolicy: weatherSettings,
       attractions,
       recentActivities: recentLogs.map((l) => ({
         id: l.id,
         attractionId: l.attractionId,
-        attractionName: isValidAttractionId(l.attractionId)
-          ? ATTRACTION_META[l.attractionId].name
-          : l.attractionId,
+        attractionName:
+          catalog.find((c) => c.id === l.attractionId)?.name ??
+          (isValidAttractionId(l.attractionId)
+            ? ATTRACTION_META[l.attractionId].name
+            : l.attractionId),
         category: l.category,
         referenceCode: l.referenceCode,
         summary: l.summary,
         statusBadge: l.statusBadge,
-        staffUsername: l.staffAccount?.username ?? "system",
+        staffUsername: l.staffAccount?.fullName || l.staffAccount?.username || "system",
         createdAt: l.createdAt.toISOString(),
       })),
     });
@@ -375,12 +550,13 @@ router.get("/dashboard", async (req: AdminAuthenticatedRequest, res: Response) =
   }
 });
 
-// 2. All Attractions & Single Attraction Detail
+// 2. All Attractions & Attraction CRUD + Single Attraction Detail
 router.get("/attractions", async (req: AdminAuthenticatedRequest, res: Response) => {
   try {
     const origin = resolveRequestOrigin(req);
+    const catalog = await getAttractionCatalog();
     const attractions = await Promise.all(
-      ALL_ATTRACTIONS.map((id) => buildAttractionSummary(id, origin))
+      catalog.map((item) => buildAttractionSummary(item.id, origin, item))
     );
     return res.status(200).json({ attractions });
   } catch (err) {
@@ -388,6 +564,164 @@ router.get("/attractions", async (req: AdminAuthenticatedRequest, res: Response)
     return res.status(500).json({ error: "Gagal memuat daftar atraksi." });
   }
 });
+
+router.post("/attractions", async (req: AdminAuthenticatedRequest, res: Response) => {
+  try {
+    const admin = req.admin!;
+    const body = (req.body ?? {}) as {
+      name?: string;
+      category?: string;
+      location?: string;
+      capacity?: number;
+      sessionDurationMin?: number;
+      openTime?: string;
+      closeTime?: string;
+      imageUrl?: string;
+      operationalStatus?: "BUKA" | "JEDA" | "TUTUP";
+    };
+
+    const name = (body.name || "").trim();
+    const category = (body.category || "").trim();
+    const capacity = Number(body.capacity ?? 100);
+    const sessionDurationMin = Number(body.sessionDurationMin ?? 10);
+
+    if (!name || !category || !Number.isFinite(capacity) || capacity <= 0) {
+      return res.status(400).json({
+        error: "Nama wahana, jenis wahana, dan kapasitas antrean wajib diisi.",
+      });
+    }
+
+    const created = await createCustomAttraction(
+      {
+        name,
+        category,
+        location: body.location,
+        capacity,
+        sessionDurationMin: Number.isFinite(sessionDurationMin) && sessionDurationMin > 0 ? sessionDurationMin : 10,
+        openTime: body.openTime || "08:00",
+        closeTime: body.closeTime || "18:00",
+        imageUrl: body.imageUrl,
+        operationalStatus: body.operationalStatus ?? "BUKA",
+      },
+      admin.id
+    );
+
+    await prisma.workerActivityLog.create({
+      data: {
+        attractionId: created.id,
+        staffAccountId: admin.id,
+        category: "QUEUE_STATUS",
+        referenceCode: created.id,
+        summary: `Superadmin menambahkan wahana baru "${created.name}" (${created.category}, kapasitas ${created.capacity})`,
+        statusBadge: "CREATED",
+      },
+    });
+
+    const summary = await buildAttractionSummary(created.id, resolveRequestOrigin(req), created);
+    return res.status(201).json({ attraction: summary });
+  } catch (err) {
+    console.error("POST /api/admin/attractions failed:", err);
+    return res.status(500).json({ error: "Gagal menambahkan wahana baru." });
+  }
+});
+
+router.patch(
+  "/attractions/:attractionId/profile",
+  async (req: AdminAuthenticatedRequest, res: Response) => {
+    try {
+      const admin = req.admin!;
+      const attractionId = String(req.params.attractionId || "").trim();
+      const body = (req.body ?? {}) as {
+        name?: string;
+        category?: string;
+        location?: string;
+        capacity?: number;
+        sessionDurationMin?: number;
+        openTime?: string;
+        closeTime?: string;
+        imageUrl?: string;
+        operationalStatus?: "BUKA" | "JEDA" | "TUTUP";
+      };
+
+      const updated = await upsertAttractionProfile(
+        attractionId,
+        {
+          name: body.name,
+          category: body.category,
+          location: body.location,
+          capacity: body.capacity !== undefined ? Number(body.capacity) : undefined,
+          sessionDurationMin:
+            body.sessionDurationMin !== undefined
+              ? Number(body.sessionDurationMin)
+              : undefined,
+          openTime: body.openTime,
+          closeTime: body.closeTime,
+          imageUrl: body.imageUrl,
+          operationalStatus: body.operationalStatus,
+        },
+        admin.id
+      );
+
+      if (!updated) {
+        return res.status(404).json({ error: "Wahana tidak ditemukan." });
+      }
+
+      await prisma.workerActivityLog.create({
+        data: {
+          attractionId: updated.id,
+          staffAccountId: admin.id,
+          category: "QUEUE_STATUS",
+          referenceCode: updated.id,
+          summary: `Superadmin memperbarui konfigurasi wahana "${updated.name}" (kapasitas ${updated.capacity}, ${updated.openTime}–${updated.closeTime})`,
+          statusBadge: "UPDATED",
+        },
+      });
+
+      const summary = await buildAttractionSummary(updated.id, resolveRequestOrigin(req), updated);
+      return res.status(200).json({ attraction: summary });
+    } catch (err) {
+      console.error("PATCH /api/admin/attractions/:attractionId/profile failed:", err);
+      return res.status(500).json({ error: "Gagal memperbarui data wahana." });
+    }
+  }
+);
+
+router.delete(
+  "/attractions/:attractionId",
+  async (req: AdminAuthenticatedRequest, res: Response) => {
+    try {
+      const admin = req.admin!;
+      const attractionId = String(req.params.attractionId || "").trim();
+      const result = await deleteCustomAttraction(attractionId, admin.id);
+
+      if (result.status === "CORE_PROTECTED") {
+        return res.status(403).json({
+          error:
+            "Wahana inti (SQP Express, Adventure Ropes, Wall Climbing) tidak dapat dihapus.",
+        });
+      }
+      if (result.status === "NOT_FOUND") {
+        return res.status(404).json({ error: "Wahana tidak ditemukan." });
+      }
+
+      await prisma.workerActivityLog.create({
+        data: {
+          attractionId,
+          staffAccountId: admin.id,
+          category: "QUEUE_STATUS",
+          referenceCode: attractionId,
+          summary: `Superadmin menghapus wahana "${result.deleted.name}"`,
+          statusBadge: "DELETED",
+        },
+      });
+
+      return res.status(200).json({ ok: true, deletedId: attractionId });
+    } catch (err) {
+      console.error("DELETE /api/admin/attractions/:attractionId failed:", err);
+      return res.status(500).json({ error: "Gagal menghapus wahana." });
+    }
+  }
+);
 
 router.get(
   "/attractions/:attractionId",
@@ -455,15 +789,65 @@ router.patch(
   "/attractions/:attractionId/config",
   async (req: AdminAuthenticatedRequest, res: Response) => {
     try {
-      const rawId = String(req.params.attractionId || "");
-      if (!isValidAttractionId(rawId)) {
-        return res.status(404).json({ error: "Atraksi tidak ditemukan." });
-      }
+      const rawId = String(req.params.attractionId || "").trim();
       const admin = req.admin!;
       const body = (req.body ?? {}) as {
         operationalStatus?: string;
         maxParticipantsCap?: number;
       };
+
+      if (!isValidAttractionId(rawId)) {
+        const catalog = await getAttractionCatalog();
+        const found = catalog.find((c) => c.id === rawId);
+        if (!found) {
+          return res.status(404).json({ error: "Atraksi tidak ditemukan." });
+        }
+
+        let nextStatus: RideOperationalStatus | undefined;
+        if (body.operationalStatus !== undefined) {
+          if (
+            body.operationalStatus !== "BUKA" &&
+            body.operationalStatus !== "JEDA" &&
+            body.operationalStatus !== "TUTUP"
+          ) {
+            return res
+              .status(400)
+              .json({ error: "Status harus BUKA, JEDA, atau TUTUP." });
+          }
+          nextStatus = body.operationalStatus;
+        }
+
+        const nextCap =
+          typeof body.maxParticipantsCap === "number" &&
+          Number.isFinite(body.maxParticipantsCap) &&
+          body.maxParticipantsCap > 0
+            ? Math.round(body.maxParticipantsCap)
+            : undefined;
+
+        const updatedProfile = await upsertAttractionProfile(
+          rawId,
+          { operationalStatus: nextStatus, capacity: nextCap },
+          admin.id
+        );
+
+        await prisma.workerActivityLog.create({
+          data: {
+            attractionId: rawId,
+            staffAccountId: admin.id,
+            category: "QUEUE_STATUS",
+            referenceCode: rawId,
+            summary: `Superadmin memperbarui status/kapasitas wahana "${found.name}"`,
+            statusBadge: nextStatus ?? "UPDATED",
+          },
+        });
+
+        const attraction = await buildAttractionSummary(
+          rawId,
+          resolveRequestOrigin(req),
+          updatedProfile ?? found
+        );
+        return res.status(200).json({ attraction });
+      }
 
       if (body.operationalStatus !== undefined) {
         const nextStatus: RideOperationalStatus | null =
@@ -1369,5 +1753,409 @@ router.get(
     }
   }
 );
+
+// 7. Staff Operational Activities & Ticket Input History
+router.get("/activities", async (req: AdminAuthenticatedRequest, res: Response) => {
+  try {
+    const attrParam =
+      typeof req.query.attractionId === "string" ? req.query.attractionId.trim() : "all";
+    const categoryParam =
+      typeof req.query.category === "string" ? req.query.category.trim().toUpperCase() : "ALL";
+    const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+
+    const catalog = await getAttractionCatalog();
+    const nameMap = new Map(catalog.map((c) => [c.id, c.name]));
+
+    const [logs, recentQrs, recentFreePasses] = await Promise.all([
+      prisma.workerActivityLog.findMany({
+        where: {
+          ...(attrParam !== "all" && attrParam ? { attractionId: attrParam } : {}),
+          ...(categoryParam !== "ALL" && categoryParam ? { category: categoryParam } : {}),
+          ...(q
+            ? {
+                OR: [
+                  { referenceCode: { contains: q, mode: "insensitive" } },
+                  { summary: { contains: q, mode: "insensitive" } },
+                  {
+                    staffAccount: {
+                      OR: [
+                        { fullName: { contains: q, mode: "insensitive" } },
+                        { username: { contains: q, mode: "insensitive" } },
+                      ],
+                    },
+                  },
+                ],
+              }
+            : {}),
+        },
+        include: {
+          staffAccount: { select: { username: true, fullName: true } },
+        },
+        orderBy: { createdAt: "desc" },
+        take: 150,
+      }),
+      prisma.workerQrTicket.findMany({
+        where: {
+          ...(attrParam !== "all" && attrParam ? { attractionId: attrParam } : {}),
+          ...(q
+            ? {
+                OR: [
+                  { posReceiptNumber: { contains: q, mode: "insensitive" } },
+                  { claimCode: { contains: q, mode: "insensitive" } },
+                ],
+              }
+            : {}),
+        },
+        orderBy: { createdAt: "desc" },
+        take: 100,
+      }),
+      prisma.visitorTicket.findMany({
+        where: {
+          ...(attrParam !== "all" && attrParam ? { attractionId: attrParam } : {}),
+          ...(q
+            ? {
+                OR: [
+                  { receiptId: { contains: q, mode: "insensitive" } },
+                  { holderName: { contains: q, mode: "insensitive" } },
+                ],
+              }
+            : {}),
+        },
+        orderBy: { createdAt: "desc" },
+        take: 60,
+      }),
+    ]);
+
+    const operationalLogs = logs.map((l) => ({
+      id: l.id,
+      createdAt: l.createdAt.toISOString(),
+      staffName: l.staffAccount?.fullName || l.staffAccount?.username || "System",
+      staffUsername: l.staffAccount?.username || "system",
+      category: l.category,
+      attractionId: l.attractionId,
+      attractionName: nameMap.get(l.attractionId) || l.attractionId,
+      referenceCode: l.referenceCode,
+      detail: l.summary,
+      statusBadge: l.statusBadge,
+    }));
+
+    const ticketInputLogs = [
+      ...recentQrs.map((qr) => ({
+        id: `qr-${qr.id}`,
+        createdAt: qr.createdAt.toISOString(),
+        staffName: qr.issuedByWorker || "Petugas",
+        attractionId: qr.attractionId,
+        attractionName: nameMap.get(qr.attractionId) || qr.attractionId,
+        activityLabel: "Membuat QR POS",
+        detail: `${qr.totalParticipants} Tiket · ${qr.posReceiptNumber}`,
+        statusBadge: qr.status,
+      })),
+      ...recentFreePasses.map((t) => ({
+        id: `vt-${t.id}`,
+        createdAt: t.createdAt.toISOString(),
+        staffName: t.holderName || "Pengunjung",
+        attractionId: t.attractionId,
+        attractionName: nameMap.get(t.attractionId) || t.attractionId,
+        activityLabel: "Menginput data tiket",
+        detail: `${t.membersLabel || "1 Tiket"} · ${t.receiptId}`,
+        statusBadge: t.queueStatus.toUpperCase(),
+      })),
+    ].sort((a, b) => (a.createdAt < b.createdAt ? 1 : -1));
+
+    return res.status(200).json({
+      operationalLogs,
+      ticketInputLogs,
+    });
+  } catch (err) {
+    console.error("GET /api/admin/activities failed:", err);
+    return res.status(500).json({ error: "Gagal memuat aktivitas petugas." });
+  }
+});
+
+// 8. Staff Management CRUD (Manajemen Petugas)
+router.get("/staff", async (req: AdminAuthenticatedRequest, res: Response) => {
+  try {
+    const attractionId =
+      typeof req.query.attractionId === "string" ? req.query.attractionId.trim() : "all";
+    const statusParam =
+      typeof req.query.status === "string" ? req.query.status.trim().toLowerCase() : "all";
+    const q = typeof req.query.q === "string" ? req.query.q.trim() : "";
+
+    const catalog = await getAttractionCatalog();
+    const nameMap = new Map(catalog.map((c) => [c.id, c.name]));
+
+    const rows = await prisma.staffAccount.findMany({
+      where: {
+        assignedAttractionId: { not: "ALL" },
+        ...(attractionId !== "all" && attractionId ? { assignedAttractionId: attractionId } : {}),
+        ...(statusParam === "active"
+          ? { isActive: true }
+          : statusParam === "inactive"
+            ? { isActive: false }
+            : {}),
+        ...(q
+          ? {
+              OR: [
+                { fullName: { contains: q, mode: "insensitive" } },
+                { email: { contains: q, mode: "insensitive" } },
+                { username: { contains: q, mode: "insensitive" } },
+                { employeeCode: { contains: q, mode: "insensitive" } },
+              ],
+            }
+          : {}),
+      },
+      orderBy: { createdAt: "desc" },
+      select: {
+        id: true,
+        username: true,
+        email: true,
+        fullName: true,
+        employeeCode: true,
+        assignedAttractionId: true,
+        isActive: true,
+        createdAt: true,
+      },
+    });
+
+    return res.status(200).json({
+      staff: rows.map((r) => ({
+        ...r,
+        assignedAttractionName:
+          nameMap.get(r.assignedAttractionId) || r.assignedAttractionId,
+        createdAt: r.createdAt.toISOString(),
+      })),
+    });
+  } catch (err) {
+    console.error("GET /api/admin/staff failed:", err);
+    return res.status(500).json({ error: "Gagal memuat data petugas." });
+  }
+});
+
+router.post("/staff", async (req: AdminAuthenticatedRequest, res: Response) => {
+  try {
+    const admin = req.admin!;
+    const body = (req.body ?? {}) as {
+      fullName?: string;
+      email?: string;
+      password?: string;
+      assignedAttractionId?: string;
+      isActive?: boolean;
+    };
+
+    const fullName = (body.fullName || "").trim();
+    const email = (body.email || "").trim().toLowerCase();
+    const password = body.password || "";
+    const assignedAttractionId = (body.assignedAttractionId || "").trim();
+    const isActive = body.isActive !== false;
+
+    if (!fullName || !email || !email.includes("@") || password.length < 6 || !assignedAttractionId) {
+      return res.status(400).json({
+        error: "Nama lengkap, email valid, password (minimal 6 karakter), dan wahana wajib diisi.",
+      });
+    }
+
+    const existingEmail = await prisma.staffAccount.findFirst({
+      where: { email: { equals: email, mode: "insensitive" } },
+    });
+    if (existingEmail) {
+      return res.status(409).json({ error: "Email petugas sudah terdaftar." });
+    }
+
+    const baseUsername =
+      (email.split("@")[0] ?? "")
+        .replace(/[^a-z0-9._-]/gi, "")
+        .toLowerCase() || "petugas";
+    let username = baseUsername;
+    let suffix = 1;
+    while (
+      await prisma.staffAccount.findFirst({
+        where: { username: { equals: username, mode: "insensitive" } },
+      })
+    ) {
+      suffix += 1;
+      username = `${baseUsername}${suffix}`;
+    }
+
+    const employeeCode = `SQP-STF-${Date.now().toString(36).toUpperCase().slice(-5)}`;
+    const created = await prisma.staffAccount.create({
+      data: {
+        username,
+        email,
+        fullName,
+        employeeCode,
+        passwordHash: hashPassword(password),
+        assignedAttractionId,
+        isActive,
+      },
+      select: {
+        id: true,
+        username: true,
+        email: true,
+        fullName: true,
+        employeeCode: true,
+        assignedAttractionId: true,
+        isActive: true,
+        createdAt: true,
+      },
+    });
+
+    await prisma.workerActivityLog.create({
+      data: {
+        attractionId: assignedAttractionId,
+        staffAccountId: admin.id,
+        category: "QUEUE_STATUS",
+        referenceCode: created.employeeCode,
+        summary: `Superadmin menambahkan akun petugas "${created.fullName}" (${created.email})`,
+        statusBadge: "CREATED",
+      },
+    });
+
+    const catalog = await getAttractionCatalog();
+    const assignedAttractionName =
+      catalog.find((c) => c.id === assignedAttractionId)?.name || assignedAttractionId;
+
+    return res.status(201).json({
+      staff: {
+        ...created,
+        assignedAttractionName,
+        createdAt: created.createdAt.toISOString(),
+      },
+    });
+  } catch (err) {
+    console.error("POST /api/admin/staff failed:", err);
+    return res.status(500).json({ error: "Gagal menambahkan akun petugas." });
+  }
+});
+
+router.patch("/staff/:staffId", async (req: AdminAuthenticatedRequest, res: Response) => {
+  try {
+    const admin = req.admin!;
+    const staffId = String(req.params.staffId || "").trim();
+    const existing = await prisma.staffAccount.findUnique({ where: { id: staffId } });
+    if (!existing) {
+      return res.status(404).json({ error: "Akun petugas tidak ditemukan." });
+    }
+    if (existing.assignedAttractionId === "ALL") {
+      return res.status(403).json({
+        error: "Akun Superadmin tidak dapat diubah melalui menu Petugas.",
+      });
+    }
+
+    const body = (req.body ?? {}) as {
+      fullName?: string;
+      email?: string;
+      password?: string;
+      assignedAttractionId?: string;
+      isActive?: boolean;
+    };
+
+    const fullName = (body.fullName ?? existing.fullName).trim();
+    const email = (body.email ?? existing.email).trim().toLowerCase();
+    const assignedAttractionId = (body.assignedAttractionId ?? existing.assignedAttractionId).trim();
+    const isActive = typeof body.isActive === "boolean" ? body.isActive : existing.isActive;
+    const password = (body.password || "").trim();
+
+    if (!fullName || !email || !email.includes("@") || !assignedAttractionId) {
+      return res.status(400).json({ error: "Nama lengkap, email valid, dan wahana wajib diisi." });
+    }
+    if (password && password.length < 6) {
+      return res.status(400).json({ error: "Password baru minimal 6 karakter." });
+    }
+
+    const emailConflict = await prisma.staffAccount.findFirst({
+      where: {
+        id: { not: staffId },
+        email: { equals: email, mode: "insensitive" },
+      },
+    });
+    if (emailConflict) {
+      return res.status(409).json({ error: "Email sudah digunakan oleh petugas lain." });
+    }
+
+    const updated = await prisma.staffAccount.update({
+      where: { id: staffId },
+      data: {
+        fullName,
+        email,
+        assignedAttractionId,
+        isActive,
+        ...(password ? { passwordHash: hashPassword(password) } : {}),
+      },
+      select: {
+        id: true,
+        username: true,
+        email: true,
+        fullName: true,
+        employeeCode: true,
+        assignedAttractionId: true,
+        isActive: true,
+        createdAt: true,
+      },
+    });
+
+    await prisma.workerActivityLog.create({
+      data: {
+        attractionId: updated.assignedAttractionId,
+        staffAccountId: admin.id,
+        category: "QUEUE_STATUS",
+        referenceCode: updated.employeeCode,
+        summary: `Superadmin memperbarui akun petugas "${updated.fullName}" (${updated.isActive ? "Aktif" : "Nonaktif"})`,
+        statusBadge: "UPDATED",
+      },
+    });
+
+    const catalog = await getAttractionCatalog();
+    const assignedAttractionName =
+      catalog.find((c) => c.id === updated.assignedAttractionId)?.name ||
+      updated.assignedAttractionId;
+
+    return res.status(200).json({
+      staff: {
+        ...updated,
+        assignedAttractionName,
+        createdAt: updated.createdAt.toISOString(),
+      },
+    });
+  } catch (err) {
+    console.error("PATCH /api/admin/staff/:staffId failed:", err);
+    return res.status(500).json({ error: "Gagal memperbarui akun petugas." });
+  }
+});
+
+router.delete("/staff/:staffId", async (req: AdminAuthenticatedRequest, res: Response) => {
+  try {
+    const admin = req.admin!;
+    const staffId = String(req.params.staffId || "").trim();
+    if (staffId === admin.id) {
+      return res.status(400).json({ error: "Tidak dapat menghapus akun yang sedang aktif." });
+    }
+    const existing = await prisma.staffAccount.findUnique({ where: { id: staffId } });
+    if (!existing) {
+      return res.status(404).json({ error: "Akun petugas tidak ditemukan." });
+    }
+    if (existing.assignedAttractionId === "ALL") {
+      return res.status(403).json({
+        error: "Akun Superadmin tidak dapat dihapus melalui menu Petugas.",
+      });
+    }
+
+    await prisma.staffAccount.delete({ where: { id: staffId } });
+    await prisma.workerActivityLog.create({
+      data: {
+        attractionId: existing.assignedAttractionId,
+        staffAccountId: admin.id,
+        category: "QUEUE_STATUS",
+        referenceCode: existing.employeeCode,
+        summary: `Superadmin menghapus akun petugas "${existing.fullName}" (${existing.email})`,
+        statusBadge: "DELETED",
+      },
+    });
+
+    return res.status(200).json({ ok: true, deletedId: staffId });
+  } catch (err) {
+    console.error("DELETE /api/admin/staff/:staffId failed:", err);
+    return res.status(500).json({ error: "Gagal menghapus akun petugas." });
+  }
+});
 
 export default router;

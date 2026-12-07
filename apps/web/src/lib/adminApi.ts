@@ -11,17 +11,30 @@ export interface AdminProfile {
 }
 
 export interface AdminAttractionSummary {
-  id: AdminAttractionId;
+  id: string;
   name: string;
   category: string;
   location: string;
   operationalStatus: "BUKA" | "JEDA" | "TUTUP";
   maxParticipantsCap: number;
+  capacity?: number;
+  occupancyPct?: number;
+  sessionDurationMin?: number;
+  openTime?: string;
+  closeTime?: string;
+  imageUrl?: string;
+  isCore?: boolean;
   capMode: string;
   activeBatchCode: string;
   nextBatchCode: string;
   waitingCount: number;
   calledCount: number;
+  activeStaffCount?: number;
+  estimatedWaitMinutes?: number;
+  conditionLabel?: string;
+  totalServed?: number;
+  totalCancelled?: number;
+  totalQueuedAllTime?: number;
   issuedQrCount: number;
   availableQrCount: number;
   claimedQrCount: number;
@@ -68,18 +81,73 @@ export interface AdminWeatherPolicy {
   updatedAt: string;
 }
 
+export interface AdminHourlyTrendPoint {
+  hour: string;
+  sqpExpress: number;
+  adventureRopes: number;
+  wallClimbing: number;
+  total: number;
+}
+
 export interface AdminDashboardResponse {
   stats: {
     ticketsToday: number;
     activeQueueTotal: number;
     completedToday: number;
+    cancelledToday?: number;
     pendingIncidents: number;
     activeGuestSessions: number;
+    avgWaitMinutes?: number;
+    activeAttractionsCount?: number;
+    pausedAttractionsCount?: number;
   };
+  hourlyTrend?: AdminHourlyTrendPoint[];
+  hasLiveTrendData?: boolean;
   ticketingPolicy?: AdminTicketingPolicy;
   weatherPolicy?: AdminWeatherPolicy;
   attractions: AdminAttractionSummary[];
   recentActivities: AdminActivityLogItem[];
+}
+
+export interface AdminOperationalActivityRow {
+  id: string;
+  createdAt: string;
+  staffName: string;
+  staffUsername: string;
+  category: string;
+  attractionId: string;
+  attractionName: string;
+  referenceCode: string;
+  detail: string;
+  statusBadge: string;
+}
+
+export interface AdminTicketInputActivityRow {
+  id: string;
+  createdAt: string;
+  staffName: string;
+  attractionId: string;
+  attractionName: string;
+  activityLabel: string;
+  detail: string;
+  statusBadge: string;
+}
+
+export interface AdminActivitiesResponse {
+  operationalLogs: AdminOperationalActivityRow[];
+  ticketInputLogs: AdminTicketInputActivityRow[];
+}
+
+export interface AdminStaffMember {
+  id: string;
+  username: string;
+  email: string;
+  fullName: string;
+  employeeCode: string;
+  assignedAttractionId: string;
+  assignedAttractionName: string;
+  isActive: boolean;
+  createdAt: string;
 }
 
 export interface AdminQueueEntryItem {

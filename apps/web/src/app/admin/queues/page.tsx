@@ -153,7 +153,7 @@ export default function QueuesPage() {
                             key={s}
                             type="button"
                             disabled={busy || a.operationalStatus === s}
-                            onClick={() => void updateStatus(a.id, s)}
+                            onClick={() => void updateStatus(a.id as AdminAttractionId, s)}
                             className={`cursor-pointer rounded-lg px-2.5 py-1 text-xs font-bold disabled:opacity-45 ${
                               a.operationalStatus === s
                                 ? "bg-[#4D8B45] text-white"
@@ -166,7 +166,7 @@ export default function QueuesPage() {
                         <button
                           type="button"
                           disabled={busy || (a.waitingCount === 0 && a.calledCount === 0)}
-                          onClick={() => void advanceTurn(a.id)}
+                          onClick={() => void advanceTurn(a.id as AdminAttractionId)}
                           className="cursor-pointer rounded-lg border border-[#DCE4D8] bg-white px-2.5 py-1 text-xs font-bold text-[#4D8B45] disabled:opacity-45"
                         >
                           ▶ Giliran
