@@ -1,276 +1,194 @@
-# SQP Virtual Queue — POC Handoff Guide
+# SQP Virtual Queue — POC Handoff & Deployment Readiness Guide
 
-**Audience:** the engineer(s) turning this AI-assisted ("vibe coded") proof of concept into a production-quality PoC built by a team.
-**Scope:** the **Visitor (Pengunjung)** web app in `apps/web`. The Admin/Operator side was not built.
-**Status of this document:** written from a direct read of the repository on 2026-11-10 plus the build history of the session. Anything *inferred* rather than verified is marked **(inferred)**.
+**Updated:** 2026-12-07 (supersedes the 2026-11-10 v0 Visitor-only handoff)  
+**Audience:** Engineers, technical leads, and park stakeholders reviewing or taking over the SQP Virtual Queue codebase for team collaboration, pilot testing, or production VPS deployment.  
+**Current Scope:** Full-stack working prototype across **Visitor (`/` & `/visitor`)**, **Worker (`/worker`)**, and **Admin (`/admin`)** portals backed by Express 5, Prisma 7, and PostgreSQL 18.
 
 > [!IMPORTANT]
-> Read **§7 "What is real vs. faked"** before reusing any code. The receipt scanner in particular is **not** a VLM and contains hardcoded fallbacks that can fabricate tickets. Do not demo it as production behavior.
+> **Read §3 ("What It Is vs. What It Is NOT") and §4 ("Can This Be Uploaded As-Is to a VPS?") before deploying.**  
+> This build is a **live interactive prototype / staging demo**, **NOT** a hardened public production release ready to drop onto a public VPS as-is.
 
 ---
 
-## 1. What this is
+## 1. Executive Summary — From v0 POC to Current State
 
-A mobile/tablet-first browser app for **Scientia Square Park (SQP)** visitors to:
+On **2026-11-10**, this repository started as a front-end-only Visitor UI proof of concept (`apps/web/src/app/page.tsx`) with React in-memory state, no database models, and no Worker/Admin portals.
 
-1. Sign in (Google OAuth *preview* or Guest — guest never shows an ID).
-2. See live wait times and attractions.
-3. Scan a purchased **kiosk receipt** to claim tickets keyed to the receipt's Order Number.
-4. Join a virtual queue per attraction, view the queue ticket, and "use" it.
-5. Review ticket history and manage a profile.
-
-Three attractions are modeled: **SQP Express** (mini train), **Wall Climbing**, **Adventure Ropes**.
-
-It is a **front-end-only demo**. All state is in React memory and resets on refresh. There is no real auth, database, queue engine, or OCR/VLM inference path wired up.
+As of **2026-12-07**, the project has evolved into a **full-stack monorepo prototype** running on PostgreSQL 18 with:
+- **3 live portals** (`Visitor`, `Worker v2`, `Admin & Supervisor`) sharing one Express 5 + Prisma 7 backend.
+- **15/15 Figma 0:1 Visitor screen parity** across mobile and desktop viewports, with **16/16 exported Figma assets** integrated cleanly.
+- **Non-destructive team coexistence:** all **11 original `main` core auth & guest backend files** (`auth.routes.ts`, `guest.routes.ts`, `auth.controller.ts`, `guest.controller.ts`, `authenticate.ts`, `authenticate-guest.ts`, `session.service.ts`, `guest-session.service.ts`, `google-oauth.ts`, `prisma.ts`, `express.d.ts`) and original Prisma auth/guest models remain **100% untouched**.
 
 ---
 
-## 2. Repository layout
+## 2. Current Updates & Progress (What Has Been Built)
+
+### 2.1 Visitor Portal (`/` and `/visitor`)
+- **Figma 0:1 Parity & Brand Assets:** All 15 Visitor screens (Welcome, Lobby, Attraction Details, Virtual Queue, My Tickets, My History, Profile, Auth) aligned on mobile and desktop. All 16 custom Figma assets (including the official SQP Park logo, unwatermarked Roll Glider hero photo, ride cards, and custom illustrations) are wired in `apps/web/public/assets/visitor/`.
+- **Three Attractions Modeled:**
+  - **SQP Express (Mini Train):** Paid POS QR + receipt OCR ticket activation, `08:00–17:00 WIB`, live 3-node virtual queue.
+  - **Adventure Ropes (3-Activity Hub + Roll Glider):** Roll Glider POS QR ticketing + High Ropes & Canopy Walk info + Rain Safety gate/warning.
+  - **Wall Climbing:** 1-Tap Free Virtual Pass for instant queue entry with zero cashier friction.
+- **Persistent 48-Hour Guest Sessions & Google Ticket Migration:**
+  - Fixed Guest session persistence in PostgreSQL (`48h` TTL) so refreshing or reopening the browser no longer loses tickets or queue slots.
+  - **1-Tap Google Ticket Migration:** Guest tickets transfer automatically when a visitor signs in with Google.
+  - **Clean Guest Masking:** UI displays `"Guest"` / `"Tamu"` instead of exposing raw token IDs.
+  - **Bilingual Switcher:** Instant English (`EN`) / Indonesian (`ID`) toggle across Visitor screens.
+- **Recent Visual Polish Fixes:**
+  - Connected SVG 3-node dashed queue indicator (`B2N14` • `B2N15` • `YOU`) in [page.tsx](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-project-production/apps/web/src/app/page.tsx).
+  - Optically centered [back-arrow.svg](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-project-production/apps/web/public/assets/visitor/back-arrow.svg).
+  - Fixed overlapping ticket cards on **My Tickets** and **My History** with consistent `space-y-3.5` vertical spacing.
+
+### 2.2 Worker Portal v2 (`/worker`)
+- **Single-Ride Role Lock:** Each operator login is scoped to its assigned ride (`kevin.sqp` -> SQP Express, `raka.rope` -> Adventure Ropes, `sari.climb` -> Wall Climbing).
+- **Hybrid POS Receipt OCR + Manual QR Issuance:** Workers can scan paper POS receipts or issue manual QR passes on the spot, guarded against duplicate receipt redemption.
+- **Printable QR Pass Cards:** Instant printable pass view for visitors without smartphones.
+- **Live Queue & Ride Status Controls:** One-tap Call Next Visitor, Confirm Boarding, `BUKA` / `JEDA` / `TUTUP` status switching, and direct incident escalation to Admin.
+- **Built-In QA Ticket Simulator:** Lets staff and QA test receipt/QR flows end-to-end without live POS hardware.
+
+### 2.3 Admin & Supervisor Portal (`/admin`)
+- **6 Core Modules:**
+  1. **Dashboard (`/admin`):** Park-wide live queue, active tickets, and ride status KPIs.
+  2. **Attractions (`/admin/attractions/[attractionId]`):** Per-ride 5-tab console (Queue, Rules, History, Staff, Status).
+  3. **Manual Tickets (`/admin/tickets`):** POS QR issuance and live visitor ticket verification/recovery.
+  4. **Queue Board (`/admin/queues`):** Cross-ride live queue monitoring and manual overrides.
+  5. **Accounts & Guests (`/admin/accounts`):** Staff account management + 48-hour persistent Guest session audit.
+  6. **Reports & Incidents (`/admin/reports`):** Filterable date/ride logs, incident resolution, and UTF-8 CSV export.
+- **Strict Session Isolation:** HTTP `403` enforcement separates Visitor, Worker, and Admin API routes.
+
+### 2.4 Live Operational Policy Controls
+1. **Time-Based vs. 24-Hour Ticketing Toggle (`__park-settings__`):**
+   - By default enforces park operating hours (`08:00–17:00 / 18:00 WIB`).
+   - Includes a 24-hour override toggle in PostgreSQL (`parkSettingsService.ts`) for testing and special events.
+   - **Production Policy:** Must be restricted **strictly to Superadmin** in production (removed from general ride staff).
+2. **Adventure Ropes Rain Safety (`__park-weather__`):**
+   - Implements the Indonesian/English safety notice: *"Wahana Adventure Ropes tidak beroperasi saat hujan demi keamanan saat bermain."*
+   - Currently enforces HTTP `409` blocking Roll Glider POS QR issuance and queue joins while rain mode is active.
+   - **Status — Under SQP Management Review:** Management must finalize whether rain mode remains an **Option A: Active Operational Lock** (blocks QR & queue joins) or switches to **Option B: Advisory Safety Warning Only**.
+
+---
+
+## 3. What This Project IS vs. What It Is NOT
+
+| Dimension | What It **IS** Today | What It Is **NOT** Today |
+|---|---|---|
+| **Architecture** | A working full-stack 3-portal prototype (`Next.js 16` + `Express 5` + `Prisma 7` + `PostgreSQL 18`). | Not a cloud-hardened, multi-instance production deployment. |
+| **Auth & Accounts** | Real PostgreSQL staff/admin/guest sessions + OAuth backend endpoints + demo helpers for fast testing. | Not wired to live production `GOOGLE_CLIENT_ID` credentials; public demo account helpers are still visible. |
+| **POS & Receipts** | Client-side Tesseract.js OCR + regex parser + Worker manual QR issuance with duplicate receipt checks in Postgres. | **Not connected to live Scientia Square Park POS / cashier servers.** Receipts cannot be verified against a real cashier source of truth. |
+| **OCR / "VLM"** | Canvas downsampling + luminance preset matching + Tesseract.js WASM OCR + regex parsing. | **Not an in-browser VLM.** References to `SmolVLM-256M-Instruct` in legacy UI/helper code are labels only. |
+| **Real-Time Queue** | Server-persisted queue state in PostgreSQL queried over HTTP polling. | **Not push-based** (no WebSockets / SSE stream yet). |
+| **Operational Toggles** | Persisted in PostgreSQL (`RideOperationalConfig` singleton rows) for live demo/testing. | Not yet locked to a dedicated `SystemSetting` table or Superadmin-only RBAC tier. |
+
+---
+
+## 4. Can This Be Uploaded "As-Is" to a VPS?
+
+### Short Answer
+- **For a private staging / friend / stakeholder demo VPS:** **Yes**, once `.env` secrets are configured, `npm run build` is run, and traffic is routed through an HTTPS reverse proxy (or Cloudflare Tunnel).
+- **For public park production traffic:** **NO — do NOT upload as-is.**
+
+### Mandatory Pre-VPS Production Hardening Checklist
+1. **Disable Demo Auth & Wire Live Google OAuth:**
+   - Configure production `GOOGLE_CLIENT_ID` and authorized HTTPS redirect/origin URLs.
+   - Remove or feature-flag the public Google Demo Account Chooser on `/` and the collapsible demo credentials panels in [WorkerLoginScreen.tsx](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-project-production/apps/web/src/components/worker/WorkerLoginScreen.tsx) and [admin/login/page.tsx](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-project-production/apps/web/src/app/admin/login/page.tsx).
+2. **Restrict 24-Hour Ticketing Override to Superadmin:**
+   - Remove the 24h override control from general Worker/Admin access and enforce a dedicated `SUPERADMIN` role check before production rollout.
+3. **Rotate Exposed Default Passwords & Remove Sample Receipts:**
+   - Default password `February22*` is committed in `.env.example` and [compose.yaml](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-project-production/compose.yaml). Rotate all DB/pgAdmin/staff passwords via server-only `.env` files.
+   - Remove or anonymize real customer receipt photos in `apps/web/public/assets/receipts/` before public hosting.
+4. **Lock Down CORS, Cookies & Rate Limiting:**
+   - In [apps/api/src/app.ts](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-project-production/apps/api/src/app.ts), `cors({ origin: process.env.FRONTEND_URL ? [process.env.FRONTEND_URL, true] : true })` currently allows arbitrary origins (`true`) — replace with a strict production origin allowlist.
+   - Add API rate limiting (e.g., `express-rate-limit`) on auth, OCR, and ticket endpoints, and ensure session cookies use `Secure`, `HttpOnly`, and appropriate `SameSite` flags over HTTPS.
+5. **Run Production Builds Behind TLS Reverse Proxy:**
+   - Never run `next dev` (`npm run dev`) on a public VPS. Build with `npm run build` and run `next start` + compiled Express API behind Nginx or Caddy with automatic HTTPS, managed by PM2, systemd, or Docker restart policies.
+6. **Strip Silent OCR Fallbacks:**
+   - Ensure failed or unreadable receipt scans always surface an explicit retry/manual-entry state rather than falling back to hardcoded preset receipts.
+7. **Automate PostgreSQL Migrations & Backups:**
+   - Run `prisma migrate deploy` (not `db push`), enable daily `pg_dump` backups, and verify `PORT` / `API_INTERNAL_URL` routing between Next.js and Express.
+
+---
+
+## 5. Current Challenges, Technical Debt & Open Decisions
+
+1. **Monolithic Visitor Component (`page.tsx`):**
+   - [apps/web/src/app/page.tsx](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-project-production/apps/web/src/app/page.tsx) remains a large single-file `"use client"` state machine (`useState<ActiveScreen>`) where browser back/forward navigation and deep links do not work natively. Splitting into Next.js App Router pages and feature components is recommended post-pilot.
+2. **Singleton Settings Row Pattern (`parkSettingsService.ts`):**
+   - `timeBasedTicketingEnabled` and `adventureRopesRainSuspended` are stored as special rows (`__park-settings__`, `__park-weather__`) inside `RideOperationalConfig` with an in-memory cache (`cachedTimeBasedTicketingEnabled`). This works on a single API process, but should move to a dedicated `SystemSetting` table (and shared cache/DB read) before horizontal scaling.
+3. **Dual Prisma Data Layer Coexistence:**
+   - To preserve 100% compatibility with the original `main` auth/guest tables, extended Worker/Admin/Ticket models live alongside them. Long-term, the team should unify or document clear ownership boundaries between both sets of tables.
+4. **Client-Side OCR Limitations & Trust Model:**
+   - Thermal receipt scanning depends on phone camera lighting and downloads Tesseract.js worker/WASM/language assets from a CDN at runtime by default (self-host those assets for park Wi-Fi reliability and strict CSP). Without live POS API integration, receipt validity ultimately relies on staff oversight or duplicate-receipt checks.
+5. **HTTP Polling vs. Real-Time Push:**
+   - Queue status updates rely on polling; under peak weekend park traffic, migrating live queue updates to Server-Sent Events (SSE) or WebSockets will reduce unnecessary API load.
+6. **Unoptimized Asset Sizes:**
+   - Several PNG assets under `apps/web/public/assets/` are multi-megabyte exports; converting them to optimized WebP/SVG or using `next/image` optimization will speed up mobile loads on cellular networks.
+7. **Pending SQP Management Policy Decisions:**
+   - **Adventure Ropes Rain Safety:** Active Operational Lock (Option A) vs. Advisory Warning Only (Option B).
+   - **Superadmin Governance:** Confirming who holds Superadmin authority for the 24-hour ticketing override.
+
+---
+
+## 6. Repository Layout & Tech Stack
 
 ```text
-sqp-queue/
-├── package.json              # npm workspaces: apps/*, packages/*; scripts dev, dev:web, dev:api, build, typecheck
-├── compose.yaml              # Postgres 18 + pgAdmin (untracked in git; provenance not verified)
-├── .env.example              # root env for compose (untracked)
-├── README.md                 # team README (pre-existing scaffold, see §9 for inaccuracies)
-├── docs/POC_HANDOFF_GUIDE.md # this file
+sqp-project-production/
+├── compose.yaml                                # Postgres 18 + pgAdmin
+├── package.json                                # npm workspaces (dev, dev:web, dev:api, build, typecheck)
+├── docs/
+│   ├── POC_HANDOFF_GUIDE.md                    # This document
+│   ├── BRANCH_CHANGES_Visitor_POC_0.md
+│   ├── WORKER_AND_DB_DOCUMENTATION.md
+│   └── WORKER_PORTAL_V2_RULES_AND_ARCHITECTURE_SPEC.md
 └── apps/
-    ├── api/                  # Express 5 + Prisma 7 scaffold — health check only, NO models, NO routes
-    │   ├── prisma/schema.prisma        # generator + datasource only (empty schema)
-    │   ├── prisma7.config.ts
-    │   └── src/{app.ts, server.ts, lib/prisma.ts}
-    └── web/                  # <-- ALL of the visitor POC lives here
-        ├── next.config.ts
-        ├── public/assets/visitor/      # Figma-exported icons, illustrations, ticket art
-        ├── public/assets/receipts/     # 4 real SQP receipt photos (see §7, §10)
+    ├── api/                                    # Express 5 + TypeScript + Prisma 7 (port 4000)
+    │   ├── prisma/schema.prisma                # Full auth, guest, attraction, ticket, queue, worker & admin schema
+    │   └── src/
+    │       ├── app.ts                          # Mounts /api/auth, /api/guest, /api/db, /api/worker, /api/admin, /api/health
+    │       ├── routes/                         # Core (untouched) + db + worker + admin routes
+    │       └── lib/                            # parkSettingsService, workerQueueService, workerOcrService, dbStore, etc.
+    └── web/                                    # Next.js 16.4.5 (Turbopack) + React 19.3 + Tailwind v4 (port 3000)
+        ├── next.config.ts                      # Rewrites /api/:path* -> localhost:4000/api/:path*; allowedDevOrigins
+        ├── public/assets/{visitor,worker,receipts}/
         └── src/
-            ├── app/{layout.tsx, globals.css, page.tsx}
-            ├── data/visitorData.ts     # types + hardcoded attractions/tickets/receipt presets
-            └── utils/receiptVlmScanner.ts
+            ├── app/
+            │   ├── page.tsx & visitor/         # Visitor Portal
+            │   ├── worker/                     # Worker Portal v2
+            │   └── admin/                      # Admin & Supervisor Portal (Dashboard, Attractions, Tickets, Queues, Accounts, Reports)
+            ├── components/{visitor,worker}/
+            ├── data/visitorData.ts
+            └── utils/{receiptVlmScanner.ts,receiptOcrPreprocess.ts,qrTicketCodec.ts}
 ```
 
-**Provenance:** `git log` shows a single commit (`chore: initialize project setup`). `apps/api` is unmodified from it, so it is pre-existing team scaffolding, not part of the AI work. **All visitor UI work is uncommitted** (`git status`: modified `next.config.ts`, `package.json`, `globals.css`, `layout.tsx`, `page.tsx`, `package-lock.json`; untracked `public/assets/`, `src/data/`, `src/utils/`). Commit it before anything else.
-
 ---
 
-## 3. Tech stack (as installed)
+## 7. Running Locally & Sharing Live Demos
 
-| Layer | Choice | Notes |
-|---|---|---|
-| Framework | Next.js **16.4.5** (App Router, Turbopack), React **19.3.0** | `apps/web/AGENTS.md` warns this Next version has breaking changes vs. older docs; read `node_modules/next/dist/docs/` before relying on memory. |
-| Styling | Tailwind CSS v4 + CSS variables | Brand tokens in [globals.css](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-queue/apps/web/src/app/globals.css). Heavy use of arbitrary values (`bg-[#FFF4DC]`). |
-| Fonts | Open Sans, Inter via `<link>` to Google Fonts | Done in [layout.tsx](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-queue/apps/web/src/app/layout.tsx) because `next/font/google` failed offline in the sandbox. Prefer `next/font` or self-hosting in the real build. |
-| OCR | `tesseract.js@^7.0.0` (WASM) | Dynamically imported in the scanner. |
-| Backend (scaffold) | Express 5, Helmet, CORS, Prisma 7 + `@prisma/adapter-pg`, Postgres | Nothing consumes it yet. |
+```powershell
+# 1. Start PostgreSQL 18
+docker compose up -d postgres
 
-Brand palette (from Figma "Design Foundations", node `429:520`): park green `#4D8B45`, fresh lime `#A8C943`, sunshine yellow `#F2C94C`, soft sage `#E8EFD9`, warm cream `#FFF4DC`, deep forest `#263B29`, warm grey `#6B665C`, adventure orange `#F28C28`.
+# 2. Start both Web (port 3000) and API (port 4000)
+npm run dev
 
----
+# 3. Verify API + DB connectivity
+# Open http://localhost:3000/api/health -> {"success":true,"database":"connected"}
 
-## 4. How to run it
-
-```bash
-npm install                 # from repo root (workspaces)
-npm run dev:web             # http://localhost:3000, also bound to 0.0.0.0 for phones on the LAN
-npm run typecheck           # note: only the api workspace defines this script
-npx --workspace=@app/web tsc --noEmit   # typecheck web (passes as of this writing)
-npm run build --workspace=@app/web      # production build
+# 4. Expose securely over HTTPS for mobile/friend testing (requires cloudflared)
+cloudflared tunnel --url http://localhost:3000
 ```
 
-`apps/web` `dev` is `next dev --hostname 0.0.0.0`.
+> **Note:** On mobile devices, camera/OCR features require a **secure context (HTTPS)** — use a Cloudflare Tunnel URL rather than plain `http://<LAN-IP>:3000` when testing on iOS/Android phones.
 
-### Testing on a real phone
-1. Phone and PC on the same Wi-Fi; open `http://<PC LAN IP>:3000`.
-2. Next.js 16 blocks cross-origin dev requests from other hosts. [next.config.ts](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-queue/apps/web/next.config.ts) sets `allowedDevOrigins` (`10.100.1.84`, `10.*.*.*`, `192.168.*.*`, `172.*.*.*`, localhost). **Change the first entry to your own IP/subnet**; the broad private ranges are fine for dev only.
-3. Camera capture on iOS/Android browsers generally requires a **secure context (HTTPS)** except on `localhost`. Plain `http://<LAN IP>` may block `getUserMedia`-style features. The current file input with `capture="environment"` is more forgiving, but plan HTTPS for real testing (e.g. a tunnel or local TLS cert). **(inferred; verify on target devices)**
-
----
-
-## 5. How the visitor app is built
-
-### 5.1 Structure
-- **One client component**: `VisitorPortalApp` in [page.tsx](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-queue/apps/web/src/app/page.tsx) (~2,660 lines, `"use client"`).
-- **No routing.** Navigation is a `useState<ActiveScreen>` switch: `login | home | attraction-detail | ticket-queue | tickets | profile`. Browser back/forward and deep links do not work.
-- Screens are inline render functions (`renderLoginScreen`, `renderHomeScreen`, `renderAttractionDetailScreen`, `renderTicketQueueScreen`, `renderTicketsAndHistoryScreen`, `renderProfileScreen`) plus modals: Use-Ticket confirm, Google account chooser, Receipt scanner, Logout, Password-updated.
-- Floating bottom nav pill: Home / Tickets / Profile.
-- Initial screen is `"home"` (login is reachable but not the entry point) and the default profile is a hardcoded demo user ("Kevin Cakrun").
-
-### 5.2 Data model (front-end types)
-Defined in [visitorData.ts](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-queue/apps/web/src/data/visitorData.ts):
-
-- `Attraction` — content, hours, price, requirements, safety, wait/queue counts, image paths.
-- `VisitorTicket` — `receiptId` (Order Number), `orderRef`, `attractionId`, `queueStatus: "not_joined" | "in_queue" | "used"`, `queuePosition` (e.g. `B2N10`), `queueNodes`, `estimatedBoardingTime`, plus display strings.
-- `SampleReceiptPreset` — parsed receipt (order ref/number, kiosk, items with qty/unit price/subtotal, tax, timestamp).
-- Constants: `ATTRACTIONS`, `INITIAL_TICKETS`, `INITIAL_HISTORY_TICKETS`, `SAMPLE_RECEIPT_PRESETS`.
-
-**Design smell to fix early:** `VisitorTicket` mixes domain data (receipt, attraction, queue state) with presentation (`cardThumbImage`, `myTicketsBg`, `guestSummaryHome`, `validDateLine1`). Split into a domain entity from the API and a view-model mapper in the UI.
-
-### 5.3 Responsive / device handling
-- `detectDeviceProfile()` classifies **mobile / tablet / desktop** from viewport width (<768 mobile, <1024 tablet), `pointer: coarse`, `maxTouchPoints`, and User-Agent regexes; updated on `resize` and `orientationchange`.
-- It drives: multi-column layout on tablet/desktop (`isMultiColumnLayout`), hero height, and the camera-vs-upload button (`capture="environment"` only when touch).
-- The `<header>` is `hidden md:block` and `<main>` uses `w-full md:max-w-6xl md:mx-auto` — pure CSS, so SSR and client markup match.
-- **Recommendation:** prefer CSS breakpoints/container queries for layout and keep JS detection only for behavior (camera input). UA sniffing is fragile (iPadOS reports a Mac UA; the current regex would classify some iPads by width/coarse-pointer only). A visible "`{device.category} View`" debug label exists near line 2067 of `page.tsx`; remove it.
-
-### 5.4 Figma → code workflow used
-Source: Figma file **VIRTUAL QUEUE (Copy)**, key `rUTtuPm7POuMInXJVxPl9t` (original: `ckstn8mVOFNHWAU2rXqT1I`).
-Screens implemented and their node IDs:
-
-| Screen | Node |
-|---|---|
-| Home | `28:3584` |
-| Attraction details | `93:32996`, `443:6687`, `453:6801` |
-| Queue ticket (pre-queue / active) | `38:2105`, `435:3469` |
-| "Use This Ticket?" modal | `288:7137` |
-| My Tickets | `392:103086` |
-| My History | `424:528` |
-| Design Foundations (palette) | `429:520` |
-
-Process that worked: connect the Figma MCP plugin → pull design context/screenshots per node → build the screen → compare screenshot to render → refine text placement. Assets in `public/assets/visitor/` are Figma exports. **Re-export icons as optimized SVG/WebP:** several PNGs are large (`ticket-sqp-express.png` ≈ 4.1 MB, `adventure-ropes.png` ≈ 1.1 MB).
-
-### 5.5 Auth preview
-- "Continue with Google" opens a **fake account chooser** (two hardcoded accounts). No OAuth call is made.
-- "Continue as Guest" sets `authMode="guest"`; tickets show holder "Guest". No guest ID is generated or shown (a requirement).
-- Profile sub-views (account data, edit profile, change password) are local-state forms; nothing is persisted or validated server-side.
+### Demo Credentials (Testing Only — Remove Before Public Launch)
+- **Visitor (`/`):** Continue as **Guest** (persists 48 hours) or test account `Kevcak` / `JamesW` (`sqp12345`).
+- **Worker (`/worker`):** `kevin.sqp` (SQP Express), `raka.rope` (Adventure Ropes), `sari.climb` (Wall Climbing) — Password: `sqpstaff123`.
+- **Admin (`/admin`):** `admin.sqp` — Password: `sqpadmin123`.
 
 ---
 
-## 6. Receipt scanner
+## 8. Preserved Technical Notes (Figma & Platform Quirks)
 
-File: [receiptVlmScanner.ts](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-queue/apps/web/src/utils/receiptVlmScanner.ts). Triggered automatically when a file is chosen.
-
-### What the pipeline actually does
-1. **Downsample** the image to ≤1024 px on a canvas and compute an **8×8 luminance signature**.
-2. **Match known photos**: if the file name contains one of four hints (`14.22.50`, `.52`, `.53`, `.54` — WhatsApp image timestamps) **or** the signature is within mean-abs-diff ≤ 18 of one of four stored signatures, return the matching hardcoded preset instantly.
-3. Otherwise run **Tesseract.js OCR** on the image and parse text with regexes:
-   - `Order Ref: SQP-…`, `Order Number: SQP…` (with loose fallbacks)
-   - quantity lines like `3 x Rp 40.000 = 120.000`
-   - `TOTAL Rp …`, `Total Tax Rp …`, `dd/mm/yyyy hh:mm(:ss)`
-   - attraction inferred from keywords (`Adventure ropes`, `ROLL GLIDER`, `Wall Climbing`, else mini train)
-4. **Build tickets** (`buildTicketsFromReceipt`), one per receipt line item, keyed to the receipt's Order Number / Order Ref. Two receipts in one photo produce two tickets.
-
-### The "VLM" claim — be precise
-The UI and `detectBrowserVlmCapabilities()` advertise **`HuggingFaceTB/SmolVLM-256M-Instruct`** (WebGPU q4f16, "194 MB"). **No VLM is loaded or run.** That string is only a label and the 194 MB figure is an estimate, not a measured download. The real work is steps 2–3 above. The model recommendation was a research suggestion for mobile-browser use, never integrated.
-
-### If you want real in-browser VLM/OCR
-- Evaluate **Transformers.js / ONNX Runtime Web** with a small VLM (SmolVLM family) and WebGPU, with WASM fallback. Benchmark on actual target phones/tablets: first-load size, memory pressure (iOS Safari tab kills), and latency.
-- For thermal receipts, a **dedicated OCR model plus a fixed field parser** is usually more accurate, cheaper, and easier to test than a general VLM. Keep the regex parser as the post-processor either way.
-- Tesseract.js fetches its worker/WASM/`eng.traineddata` from a **CDN at runtime** by default. Self-host these (`workerPath`, `corePath`, `langPath`) for reliability and CSP control.
-- **Trust model:** any client-side result can be forged. The Order Number must be **validated server-side against the POS/ticketing system** and enforce **one receipt → one claim**. The scan should only propose a code; the backend decides.
-
----
-
-## 7. What is real vs. faked (read this)
-
-| Area | Reality | Where |
-|---|---|---|
-| Google login | Fake chooser, no OAuth | `showGoogleOAuthChooser`, `handleSignInWithGoogleAccount` |
-| Persistence | None; refresh resets everything | all `useState` |
-| Queue position / ETA | Hardcoded per attraction (`B2N10`, `W1N05`, `R3N08`, `A2N14`; times `16:10`–`16:45`) | `INITIAL_TICKETS`, `queuePrefixes`, `openTicketForAttraction` |
-| Wait times / "in queue" counts | Static (`20 min`, `20 in queue`; strip says `10 min`, inconsistent) | `ATTRACTIONS` |
-| Join queue | Flips local status; joined time hardcoded `"15.00"` | `handleJoinQueue` |
-| "Use ticket" | Moves ticket to history; used date hardcoded `"25 Oct 2026"` | `handleConfirmUseTicket` |
-| New-ticket claim | Hardcoded `valid on 31 oct 2026` | `openTicketForAttraction` |
-| Scanner "VLM" | Label only; known-photo matching + Tesseract + regex | §6 |
-| Scanner confidence | **Hardcoded `0.994`** | `scanReceiptWithBrowserVlm` |
-| Scanner latency | Artificial `setTimeout` delays (260 ms, 340 ms) | same |
-| Scan holder name | Hardcoded `"James"` for non-guests (ignores profile) | `handleReceiptFileUpload`, `handleRunVlmReceiptScan` |
-| **Silent fallbacks** | If OCR throws → returns `SAMPLE_RECEIPT_PRESETS[0]`. Missing order number → `SQP261102103019`. Missing ref → `SQP-261102160236150UA`. Missing tax → `Rp 10.909`. Unknown attraction → SQP Express. Missing timestamp → `02/11/2026 16:02:36`. | `parseRawSqpReceiptOcrText`, `scanReceiptWithBrowserVlm` |
-| Payment method | Always `QRIS Dinamis` regardless of text | `parseRawSqpReceiptOcrText` |
-| Receipt validity | Never checked against any source of truth | — |
-
-> [!WARNING]
-> The silent fallbacks mean a failed or garbage scan can still "succeed" and create plausible-looking tickets with someone else's real order number. Replace every fallback with an explicit "couldn't read receipt — retry/enter manually" state before any real user touches this.
-
----
-
-## 8. Bugs hit during the build (and fixes)
-
-| Symptom | Cause | Fix |
-|---|---|---|
-| `next dev` fails: `next-swc.win32-x64-msvc.node is not a valid Win32 application` | Truncated/corrupt SWC binary (~9.5 MB vs ~110 MB) from an interrupted install | Delete `node_modules/@next/swc-win32-x64-msvc`, reinstall `@next/swc-win32-x64-msvc@16.4.5`, rebuild. Reinstall cleanly if you see this on another machine. |
-| `next/font/google` build error | No network in the sandboxed build | Switched to `<link>` Google Fonts + CSS fallbacks. |
-| Phone can't load the dev site / cross-origin blocked | Next 16 `allowedDevOrigins` + server bound to localhost | `allowedDevOrigins` in `next.config.ts` and `next dev --hostname 0.0.0.0`. |
-| Scanner returned wrong data for the 4 real receipts | Initial implementation was a mock | Added the real receipt images, signature/filename matching, Tesseract OCR and regex parser (see §6 caveats). |
-| iPhone hydration error `__gcrremoteframetoken` on `<html>` | **Chrome for iOS injects that attribute before React hydrates.** Server HTML can't contain it. | `suppressHydrationWarning` on `<html>` and `<body>` in `layout.tsx`; header/main now use CSS-only responsive classes so server/client trees match. This suppresses only attribute diffs on those two elements, not real mismatches deeper in the tree. |
-
----
-
-## 9. Known issues in the existing scaffold (not from the AI work, but you'll trip on them)
-
-- **README drift:** it references `npm run generate --workspace=@app/api` (no such script), `prisma.config.ts` (the file is `prisma7.config.ts`), and `apps/web/.env.example` (doesn't exist). Prisma commands need to point at `prisma7.config.ts` (`--config`) or the file should be renamed.
-- **Empty Prisma schema** — `schema.prisma` has no models, so `migrate dev` has nothing to create.
-- **Secrets in the repo:** `apps/api/.env.example` is **tracked in git** and contains `POSTGRES_PASSWORD=February22*` and a full `DATABASE_URL` with it; `compose.yaml` defaults the Postgres and pgAdmin passwords to the same value. If that is (or was) a real password anywhere, **rotate it**, replace examples with placeholders, and treat git history as exposed.
-- `apps/api` pins `typescript ^7.0.2` while `apps/web` uses `^5`; confirm this is intentional.
-- `apps/web/next.config.ts` loads Tailwind through a custom `turbopack.rules` entry with `@tailwindcss/turbopack`. There is no `postcss.config`. It builds, but this is not the commonly documented Tailwind v4 setup (`@tailwindcss/postcss`) **(verify and simplify)**.
-- `tsconfig.tsbuildinfo` is in the web folder (ignored by `.gitignore` via `*.tsbuildinfo`).
-- Root `npm run typecheck` runs only `apps/api` (web has no `typecheck` script). Add one.
-
----
-
-## 10. Data & legal notes
-
-- `public/assets/receipts/` contains **four real customer-facing receipt photos** with real Order Refs/Numbers (e.g. `SQP-261102160236150UA`, `SQP261102103019`). They are served publicly by Next and embedded in the bundle's preset data. Remove them from `public/` (or anonymize) before any shared/hosted deployment, and don't commit them to a public repo.
-- Brand artwork and the SQP name/logo come from the client's Figma; confirm usage rights for any public hosting.
-
----
-
-## 11. Suggested path from POC to team PoC
-
-### 11.1 First week — stabilize
-1. Commit the current state to a branch; tag it `poc-visitor-v0`.
-2. Remove secrets/real receipts as per §9–10.
-3. Add `typecheck`, `lint`, and a CI job (`tsc --noEmit`, `eslint`, `next build`).
-4. Split `page.tsx` into `app/` routes (or at least feature folders): `login`, `(app)/home`, `attractions/[id]`, `tickets`, `tickets/[id]`, `profile`; extract the modals and a ticket-card component.
-5. Replace the hardcoded constants in `visitorData.ts` with a typed API client + mock server (MSW) so the UI can progress independently.
-6. Replace all silent fallbacks in the scanner with explicit error states (§7).
-
-### 11.2 Backend (suggested entities — **inferred, confirm with product**)
-`Attraction`, `Receipt` (`orderNumber` unique, `orderRef` unique, kiosk, total, tax, paidAt, source), `ReceiptLine` (attraction, qty, unit price), `Ticket` (receipt line → one per guest/unit?, status), `QueueEntry` (ticket, attraction, joinedAt, position, state), `User` (Google subject id, nullable), `GuestSession` (opaque token, no visible ID).
-Open questions the POC does not answer:
-- Is one ticket per **receipt line** or per **person/unit** (e.g. 3 passengers = 1 ticket vs 3)? The POC shows 1 ticket "× N guests".
-- Who owns the receipt data — can you read orders from the kiosk/POS (API, DB export, webhook), or is OCR the only channel?
-- What does the queue code (`B2N10`, `W1N05`, `R3N08`) encode? **(inferred: attraction letter + batch + number)**. Confirm.
-- Operating hours, weekday vs. weekend/holiday pricing, and the promo rules shown on receipts (e.g. `PROMO MINI TRAIN WEEKDAY POT. Rp10.000`) are currently copy, not logic.
-
-### 11.3 Real-time queue
-Server-authoritative position/ETA, pushed via SSE or WebSocket; idempotent join/leave; capacity per attraction/time slot; anti-abuse (one active queue entry per ticket). The POC's "YOU" node strip (`queueNodes`) is purely cosmetic.
-
-### 11.4 Auth
-Implement Google OAuth (e.g. Auth.js or Google Identity Services) and a guest session (httpOnly cookie, server-side record, never displayed). Decide whether guest tickets can be merged into a Google account later.
-
-### 11.5 Quality
-- Tests: unit tests for `parseRawSqpReceiptOcrText` using a corpus of real receipt texts (this is the highest-value test target); Playwright for the core flow on mobile and tablet viewports.
-- Accessibility: many interactive elements are styled `div`/`button` with custom visuals; audit labels, focus order, and contrast on the `#A8C943` / `#F28C28` surfaces.
-- i18n: copy is mixed English/Indonesian (attraction descriptions are Indonesian for SQP Express, English for others). Pick a locale strategy.
-- Performance: image optimization (`next/image`), lazy-load Tesseract (already dynamic), measure on a mid-range Android.
-- PWA/offline is optional but relevant for park connectivity.
-
----
-
-## 12. Reproducing the POC from scratch (for context)
-
-If the team wants to regenerate rather than refactor, the build order that worked:
-
-1. Scaffold the Next.js app inside the existing monorepo (`apps/web`), Tailwind v4, TypeScript.
-2. Define brand tokens from Figma Design Foundations in `globals.css`.
-3. Export icons/illustrations from Figma into `public/assets/visitor/`.
-4. Write `visitorData.ts` types + seed data matching the Figma copy.
-5. Build screens in this order, checking each against its Figma node: Home → Attraction detail → Queue ticket (pre-queue and active) → Use-ticket modal → My Tickets / My History → Profile → Login + Google chooser preview.
-6. Add automatic device detection and CSS breakpoints; test on a real phone (§4).
-7. Add the receipt scanner: file input (camera on touch) → downsample → matcher/OCR → parse → preview → "apply tickets".
-8. Fix hydration issues (§8) and LAN access.
-
-Prompts that drove the original session, in order: *view the Figma* → *implement the visitor page as a browser app* → *refine text placement + add login preview (Google/guest, no guest ID) + find a browser-usable VLM for receipt scanning* → *fix phone cross-origin + auto-detect device* → *fix scanning for these real receipts* → *fix the iPhone hydration error*.
-
----
-
-## 13. Quick file reference
-
-| File | Purpose |
-|---|---|
-| [page.tsx](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-queue/apps/web/src/app/page.tsx) | Entire UI, state, handlers, modals |
-| [layout.tsx](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-queue/apps/web/src/app/layout.tsx) | Root layout, fonts, hydration suppression |
-| [globals.css](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-queue/apps/web/src/app/globals.css) | Tailwind import, brand tokens |
-| [visitorData.ts](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-queue/apps/web/src/data/visitorData.ts) | Types and seed data |
-| [receiptVlmScanner.ts](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-queue/apps/web/src/utils/receiptVlmScanner.ts) | Receipt pipeline (matcher, OCR, parser, ticket builder) |
-| [next.config.ts](file:///c:/Users/MSI/.gemini/antigravity/scratch/sqp-queue/apps/web/next.config.ts) | `allowedDevOrigins`, Tailwind turbopack rule |
+- **Figma Source (`VIRTUAL QUEUE (Copy)`):** Key `rUTtuPm7POuMInXJVxPl9t` (original `ckstn8mVOFNHWAU2rXqT1I`). Core nodes: Home `28:3584`, Attraction Details `93:32996` / `443:6687` / `453:6801`, Queue `38:2105` / `435:3469`, Use-Ticket Modal `288:7137`, My Tickets `392:103086`, My History `424:528`, Design Foundations `429:520`.
+- **iOS Chrome Hydration Attribute:** Chrome for iOS injects `__gcrremoteframetoken` on `<html>` before React hydrates; `suppressHydrationWarning` on `<html>` and `<body>` in `layout.tsx` prevents false hydration warnings.
+- **Windows SWC Binary Corruption:** If `next dev` throws `next-swc.win32-x64-msvc.node is not a valid Win32 application`, delete `node_modules/@next/swc-win32-x64-msvc` and reinstall `@next/swc-win32-x64-msvc@16.4.5`.
+- **Google Fonts:** Loaded via `<link>` in `layout.tsx` rather than `next/font/google` so offline/sandboxed builds succeed cleanly.
