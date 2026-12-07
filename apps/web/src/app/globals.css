@@ -275,3 +275,18 @@ dialog.sqp-modal-dialog[data-backdrop="dark"][open]:where(:not([data-closing])):
   inset: auto 0 0;
   border-block-end: 3px solid #4D8B45;
 }
+
+/* iPhone / touch device ergonomics: safe-area bottom inset & >=16px inputs to prevent iOS Safari auto-zoom */
+@layer base {
+  body {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: max(1rem, 16px);
+  }
+}
