@@ -63,3 +63,6 @@ desktop.ini
 *.sql.bak 
 *.dump 
 *.backup
+apps/api/.data/
+apps/web/.data/
+apps/web/public/qr_codes/

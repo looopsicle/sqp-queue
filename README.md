@@ -155,7 +155,9 @@ Or run them independently:
 
 | Service | URL |
 | :--- | :--- |
-| **Frontend** | `http://localhost:3000` |
+| **Frontend (Visitor)** | `http://localhost:3000` & `http://localhost:3000/visitor` |
+| **Worker Portal v2** | `http://localhost:3000/worker` |
+| **Admin Portal (Static Prototype)** | `http://localhost:3000/admin` |
 | **Backend API** | `http://localhost:4000` |
 | **API Health Check** | `http://localhost:4000/api/health` |
 | **pgAdmin** | `http://localhost:5050` |

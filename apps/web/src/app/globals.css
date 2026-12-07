@@ -1,26 +1,183 @@
 @import "tailwindcss";
 
+/* SQP Queue Visitor & Worker global theme tokens */
 :root {
-  --background: #ffffff;
-  --foreground: #171717;
+  /* Scientia Square Park Brand Palette (Figma Design Foundations 429:520) */
+  --sqp-park-green: #4D8B45;
+  --sqp-fresh-lime: #A8C943;
+  --sqp-sunshine-yellow: #F2C94C;
+  --sqp-soft-sage: #E8EFD9;
+  --sqp-warm-cream: #FFF4DC;
+  --sqp-profile-cream: #FFF9EC;
+  --sqp-deep-forest: #263B29;
+  --sqp-warm-grey: #6B665C;
+  --sqp-cloud-white: #FFFFFF;
+  --sqp-adventure-orange: #F28C28;
+
+  --font-open-sans: "Open Sans", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+  --font-inter: "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+
+  --background: #FFFFFF;
+  --foreground: #263B29;
 }
 
 @theme inline {
   --color-background: var(--background);
   --color-foreground: var(--foreground);
-  --font-sans: var(--font-geist-sans);
-  --font-mono: var(--font-geist-mono);
-}
-
-@media (prefers-color-scheme: dark) {
-  :root {
-    --background: #0a0a0a;
-    --foreground: #ededed;
-  }
+  --color-park-green: #4D8B45;
+  --color-fresh-lime: #A8C943;
+  --color-sunshine-yellow: #F2C94C;
+  --color-soft-sage: #E8EFD9;
+  --color-warm-cream: #FFF4DC;
+  --color-profile-cream: #FFF9EC;
+  --color-deep-forest: #263B29;
+  --color-warm-grey: #6B665C;
+  --color-adventure-orange: #F28C28;
+  --font-sans: var(--font-open-sans), ui-sans-serif, system-ui, sans-serif;
 }
 
 body {
   background: var(--background);
   color: var(--foreground);
-  font-family: Arial, Helvetica, sans-serif;
+  font-family: var(--font-open-sans), Arial, Helvetica, sans-serif;
+}
+
+/* Home horizontal ticket carousel (scroll-snap + inline-only overscroll containment) */
+.sqp-ticket-carousel-track {
+  display: flex;
+  gap: 0.875rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  touch-action: manipulation;
+  scrollbar-width: none;
+  padding-bottom: 0.5rem;
+}
+
+.sqp-ticket-carousel-track::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sqp-ticket-carousel-track {
+    scroll-behavior: smooth;
+  }
+}
+
+.sqp-ticket-carousel-slide {
+  flex: 0 0 198px;
+  scroll-snap-align: start;
+}
+
+@media (min-width: 640px) {
+  .sqp-ticket-carousel-slide {
+    flex: 0 0 232px;
+  }
+}
+
+/* Accessible visually hidden helper (canonical clip-path recipe) */
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+/* Native <dialog> base reset inside @layer base so Tailwind utilities override cleanly */
+@layer base {
+  dialog.sqp-modal-dialog {
+    margin: auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    max-width: calc(100vw - 2rem);
+    max-height: calc(100dvh - 2rem);
+    overflow: auto;
+  }
+}
+
+/* Top-layer scroll containment and entry/exit transitions (top-level/unscoped) */
+dialog.sqp-modal-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.sqp-modal-dialog {
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.sqp-modal-dialog {
+    transform: scale(0.94);
+  }
+}
+
+dialog.sqp-modal-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgb(0 0 0 / 0);
+  backdrop-filter: blur(0px);
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog.sqp-modal-dialog[open]:where(:not([data-closing])) {
+  opacity: 1;
+}
+
+@starting-style {
+  dialog.sqp-modal-dialog[open]:where(:not([data-closing])) {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.sqp-modal-dialog[open]:where(:not([data-closing])) {
+    transform: scale(1);
+  }
+
+  @starting-style {
+    dialog.sqp-modal-dialog[open]:where(:not([data-closing])) {
+      transform: scale(0.94);
+    }
+  }
+}
+
+dialog.sqp-modal-dialog[open]:where(:not([data-closing]))::backdrop {
+  background-color: rgb(0 0 0 / 0.55);
+  backdrop-filter: blur(4px);
+}
+
+dialog.sqp-modal-dialog[data-backdrop="dark"][open]:where(:not([data-closing]))::backdrop {
+  background-color: rgb(0 0 0 / 0.6);
+}
+
+@starting-style {
+  dialog.sqp-modal-dialog[open]:where(:not([data-closing]))::backdrop {
+    background-color: rgb(0 0 0 / 0);
+    backdrop-filter: blur(0px);
+  }
+
+  dialog.sqp-modal-dialog[data-backdrop="dark"][open]:where(:not([data-closing]))::backdrop {
+    background-color: rgb(0 0 0 / 0);
+    backdrop-filter: blur(0px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.sqp-modal-dialog,
+  dialog.sqp-modal-dialog::backdrop {
+    transition-duration: 0.1s;
+  }
 }

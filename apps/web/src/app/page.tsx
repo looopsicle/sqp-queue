@@ -1,69 +1,4550 @@
-import Image from "next/image";
+"use client";
 
-export default function Home() {
-  return (
-    <div className="flex flex-col flex-1 items-center justify-center bg-zinc-50 font-sans dark:bg-black">
-      <main className="flex flex-1 w-full max-w-3xl flex-col items-center justify-between py-32 px-16 bg-white dark:bg-black sm:items-start">
-        <Image
-          className="dark:invert h-5 w-[100px]"
-          src="/next.svg"
-          alt="Next.js logo"
-          width={100}
-          height={20}
-          priority
-        />
-        <div className="flex flex-col items-center gap-6 text-center sm:items-start sm:text-left">
-          <h1 className="max-w-xs text-3xl font-semibold leading-10 tracking-tight text-black dark:text-zinc-50">
-            To get started, edit the{" "}
-            <code className="rounded bg-black/[.06] px-1.5 py-0.5 font-mono text-[0.9em] dark:bg-white/[.08]">
-              page.tsx
-            </code>{" "}
-            file.
-          </h1>
-          <p className="max-w-md text-lg leading-8 text-zinc-600 dark:text-zinc-400">
-            Looking for a starting point or more instructions? Head over to{" "}
-            <a
-              href="https://vercel.com/templates?framework=next.js&utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Templates
-            </a>{" "}
-            or the{" "}
-            <a
-              href="https://nextjs.org/learn?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-              className="font-medium text-zinc-950 dark:text-zinc-50"
-            >
-              Learning
-            </a>{" "}
-            center.
-          </p>
+import React, { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import {
+  ATTRACTIONS,
+  AttractionId,
+  SAMPLE_RECEIPT_PRESETS,
+  SampleReceiptPreset,
+  VisitorTicket,
+  getLocalizedAttraction,
+} from "../data/visitorData";
+import {
+  DbAccountPublic,
+  RideOperationalStatus,
+  RideOperationalSummary,
+  WorkerQrTicketRecord,
+} from "../data/dbTypes";
+import {
+  VISITOR_COPY,
+  VisitorLang,
+} from "../data/visitorI18n";
+import { VisitorLangToggle } from "../components/visitor/VisitorLangToggle";
+import {
+  BrowserVlmCapabilities,
+  VlmReceiptScanResult,
+  detectBrowserVlmCapabilities,
+  downsampleReceiptImage,
+  scanReceiptWithBrowserVlm,
+} from "../utils/receiptVlmScanner";
+import {
+  decodeQrFromImageData,
+  decodeUploadedQrImage,
+  extractClaimCodeFromQrPayload,
+} from "../utils/qrTicketCodec";
+import { QrMatrixSvg } from "../components/QrMatrixSvg";
+import { ModalDialog } from "../components/ModalDialog";
+import { VisitorWelcomeScreen } from "../components/visitor/VisitorWelcomeScreen";
+import {
+  VisitorHaveTicketScreen,
+  VisitorTicketReadyScreen,
+} from "../components/visitor/VisitorOnboardingScreens";
+import { HomeTicketCarousel } from "../components/visitor/HomeTicketCarousel";
+import { AdventureRopesQueuesHub } from "../components/visitor/AdventureRopesQueuesHub";
+
+type ActiveScreen =
+  | "login"
+  | "onboarding"
+  | "ticket-ready"
+  | "home"
+  | "attraction-detail"
+  | "ropes-queues"
+  | "ticket-queue"
+  | "tickets"
+  | "profile";
+
+type AuthMode = "google" | "guest";
+
+type ProfileSubView =
+  | "main"
+  | "account-data"
+  | "edit-profile"
+  | "change-password";
+
+export type DeviceCategory = "mobile" | "tablet" | "desktop";
+
+interface DeviceProfile {
+  category: DeviceCategory;
+  isTouch: boolean;
+  width: number;
+}
+
+const DEFAULT_VLM_CAPS: BrowserVlmCapabilities = {
+  hasWebGPU: true,
+  hasWasm: true,
+  recommendedModel: "HuggingFaceTB/SmolVLM-256M-Instruct + Tesseract WASM",
+  ocrEngine: "Tesseract.js v6 WebAssembly + Perceptual Vision Matcher",
+  quantization: "q4f16 (WebGPU) + WASM SIMD",
+  estimatedSizeMb: 194,
+  deviceBackend: "webgpu",
+};
+
+function detectDeviceProfile(): DeviceProfile {
+  if (typeof window === "undefined") {
+    return { category: "mobile", isTouch: true, width: 390 };
+  }
+
+  const width = window.innerWidth;
+  const coarsePointer =
+    window.matchMedia?.("(pointer: coarse)")?.matches ?? false;
+  const hasTouchPoints =
+    typeof navigator !== "undefined" && (navigator.maxTouchPoints ?? 0) > 0;
+  const ua = typeof navigator !== "undefined" ? navigator.userAgent : "";
+  const isMobileUa =
+    /Android.+Mobile|iPhone|iPod|BlackBerry|IEMobile|Opera Mini/i.test(ua);
+  const isTabletUa =
+    /iPad|Android(?!.*Mobile)|Tablet|PlayBook|Silk/i.test(ua) ||
+    (coarsePointer && width >= 768 && width <= 1366);
+
+  const isTouch = coarsePointer || hasTouchPoints;
+
+  let category: DeviceCategory = "desktop";
+  if (width < 768 || isMobileUa) {
+    category = "mobile";
+  } else if (width < 1024 || isTabletUa) {
+    category = "tablet";
+  }
+
+  return { category, isTouch, width };
+}
+
+function buildCompactThreeQueueNodes(ticket: VisitorTicket): string[] {
+  const existing = ticket.queueNodes;
+  if (existing.length >= 3) {
+    return existing.slice(-3);
+  }
+  const pos = ticket.queuePosition || "B2N10";
+  const match = pos.match(/^([A-Z0-9]+?)(\d+)$/);
+  if (match) {
+    const prefix = match[1];
+    const num = parseInt(match[2], 10);
+    const pad = (n: number) =>
+      `${prefix}${String(Math.max(1, n)).padStart(match[2].length, "0")}`;
+    return [pad(num - 2), pad(num - 1), "YOU"];
+  }
+  return ["B2N08", "B2N09", "YOU"];
+}
+
+export default function VisitorPortalApp() {
+  // Language Preference (EN / ID)
+  const [lang, setLang] = useState<VisitorLang>("en");
+  const copy = VISITOR_COPY[lang];
+  const langRef = useRef<VisitorLang>(lang);
+  useEffect(() => {
+    langRef.current = lang;
+  }, [lang]);
+
+  const handleLanguageChange = useCallback((nextLang: VisitorLang) => {
+    setLang(nextLang);
+    try {
+      window.localStorage.setItem("sqp_visitor_lang", nextLang);
+    } catch {
+      // Ignore storage error
+    }
+  }, []);
+
+  // Device Profile (for camera vs file input behavior and multi-column desktop/tablet grid)
+  const [device, setDevice] = useState<DeviceProfile>({
+    category: "mobile",
+    isTouch: true,
+    width: 390,
+  });
+
+  // Navigation & Auth Session State
+  const [sessionChecked, setSessionChecked] = useState(false);
+  const [activeScreen, setActiveScreen] = useState<ActiveScreen>("login");
+  const [authMode, setAuthMode] = useState<AuthMode>("guest");
+  const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState(false);
+  const [isAuthLoading, setIsAuthLoading] = useState(false);
+  const [showGoogleOAuthChooser, setShowGoogleOAuthChooser] = useState(false);
+
+  // Database Synced Account & Worker QR State
+  const [currentAccountId, setCurrentAccountId] = useState<string>("");
+  const [dbAccounts, setDbAccounts] = useState<DbAccountPublic[]>([]);
+  const [availableWorkerQrs, setAvailableWorkerQrs] = useState<
+    WorkerQrTicketRecord[]
+  >([]);
+  const [isSyncingDb, setIsSyncingDb] = useState<boolean>(false);
+  const publicGoogleClientId =
+    process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() || "";
+  const useLiveGsi = Boolean(googleOAuthEnabled && publicGoogleClientId);
+  const chooserGsiRef = useRef<HTMLDivElement | null>(null);
+  const [chooserGsiReady, setChooserGsiReady] = useState(false);
+  const [rideStatuses, setRideStatuses] = useState<
+    Record<AttractionId, RideOperationalStatus>
+  >({
+    "sqp-express": "BUKA",
+    "adventure-ropes": "BUKA",
+    "wall-climbing": "BUKA",
+  });
+  const [adventureRopesRainSuspended, setAdventureRopesRainSuspended] =
+    useState(false);
+
+  // Attraction, Ticket, & Sub-Activity Selection
+  const [selectedAttractionId, setSelectedAttractionId] =
+    useState<AttractionId>("sqp-express");
+  const [selectedTicketId, setSelectedTicketId] = useState<string>("");
+  const [readyTicketId, setReadyTicketId] = useState<string | null>(null);
+  const [selectedRopesSubActivity, setSelectedRopesSubActivity] = useState<{
+    id: "kiddy-rope" | "rope-course" | "roll-glider";
+    name: string;
+    code: string;
+  } | null>(null);
+  const [ticketsTab, setTicketsTab] = useState<"my-tickets" | "my-history">(
+    "my-tickets"
+  );
+
+  // Tickets & Preferences
+  const [tickets, setTickets] = useState<VisitorTicket[]>([]);
+  const [historyTickets, setHistoryTickets] = useState<VisitorTicket[]>([]);
+  const [smartAlerts, setSmartAlerts] = useState<Record<AttractionId, boolean>>({
+    "sqp-express": true,
+    "wall-climbing": true,
+    "adventure-ropes": true,
+  });
+  const [expandedDescription, setExpandedDescription] = useState<
+    Record<AttractionId, boolean>
+  >({
+    "sqp-express": false,
+    "wall-climbing": false,
+    "adventure-ropes": false,
+  });
+
+  // Modals (all rendered via native <dialog> ModalDialog.tsx)
+  const [showClaimWallModal, setShowClaimWallModal] = useState(false);
+  const [pendingJoinQueueTicketId, setPendingJoinQueueTicketId] = useState<
+    string | null
+  >(null);
+  const [showUseTicketModal, setShowUseTicketModal] = useState(false);
+  const [showLogoutModal, setShowLogoutModal] = useState(false);
+  const [showProfileSavedModal, setShowProfileSavedModal] = useState(false);
+  const [showPasswordSuccessModal, setShowPasswordSuccessModal] =
+    useState(false);
+  const [showReceiptScannerModal, setShowReceiptScannerModal] = useState(false);
+  const [scannerMode, setScannerMode] = useState<"qr-claim" | "pos-ocr">(
+    "qr-claim"
+  );
+  const [toastMessage, setToastMessage] = useState<string | null>(null);
+
+  // Worker QR Claim Scanner State
+  const [qrCodeInput, setQrCodeInput] = useState<string>("");
+  const [qrScanError, setQrScanError] = useState<string | null>(null);
+  const [qrScanMethodNote, setQrScanMethodNote] = useState<string>("");
+  const [isClaimingQr, setIsClaimingQr] = useState(false);
+  const [isCameraActive, setIsCameraActive] = useState(false);
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+  const cameraStreamRef = useRef<MediaStream | null>(null);
+  const autoClaimStartedRef = useRef<string | null>(null);
+
+  // Receipt VLM Scanner State
+  const [vlmCaps, setVlmCaps] =
+    useState<BrowserVlmCapabilities>(DEFAULT_VLM_CAPS);
+
+  useEffect(() => {
+    const updateDevice = () => setDevice(detectDeviceProfile());
+    const initTimer = window.setTimeout(() => {
+      updateDevice();
+      setVlmCaps(detectBrowserVlmCapabilities());
+      try {
+        const storedLang = window.localStorage.getItem("sqp_visitor_lang");
+        if (storedLang === "id" || storedLang === "en") {
+          setLang(storedLang);
+        }
+      } catch {
+        // Ignore storage error
+      }
+    }, 0);
+    window.addEventListener("resize", updateDevice);
+    window.addEventListener("orientationchange", updateDevice);
+    return () => {
+      window.clearTimeout(initTimer);
+      window.removeEventListener("resize", updateDevice);
+      window.removeEventListener("orientationchange", updateDevice);
+    };
+  }, []);
+  const [selectedPresetReceipt, setSelectedPresetReceipt] =
+    useState<SampleReceiptPreset>(SAMPLE_RECEIPT_PRESETS[0]);
+  const [uploadedReceiptPreview, setUploadedReceiptPreview] = useState<{
+    name: string;
+    dataUrl: string;
+    width: number;
+    height: number;
+    signature: number[];
+  } | null>(null);
+  const [isScanningReceipt, setIsScanningReceipt] = useState(false);
+  const [vlmStepText, setVlmStepText] = useState<string>("");
+  const [lastScanResult, setLastScanResult] =
+    useState<VlmReceiptScanResult | null>(null);
+
+  // Profile & Edit Form State (following forms guide: blur/submit validation, input error clearing)
+  const [profileSubView, setProfileSubView] = useState<ProfileSubView>("main");
+  const [userProfile, setUserProfile] = useState({
+    username: "Kevcak",
+    fullName: "Kevin Cakrun",
+    email: "kevinCakrun@gmail.com",
+    phone: "+62 812-8890-4512",
+  });
+  const [editProfileDraft, setEditProfileDraft] = useState(userProfile);
+  const [editFieldErrors, setEditFieldErrors] = useState<{
+    username?: string;
+    email?: string;
+  }>({});
+  const editUsernameRef = useRef<HTMLInputElement | null>(null);
+  const editEmailRef = useRef<HTMLInputElement | null>(null);
+
+  const [passwordForm, setPasswordForm] = useState({
+    currentPassword: "",
+    newPassword: "",
+    confirmPassword: "",
+  });
+  const [passwordError, setPasswordError] = useState<string | null>(null);
+  const newPasswordInputRef = useRef<HTMLInputElement | null>(null);
+  const [showCurrentPassword, setShowCurrentPassword] = useState(false);
+  const [showNewPassword, setShowNewPassword] = useState(false);
+
+  const holderDisplayName =
+    authMode === "guest" ? copy.profile.guestName : userProfile.username || "Visitor";
+
+  const triggerToast = useCallback((msg: string) => {
+    setToastMessage(msg);
+    window.setTimeout(() => {
+      setToastMessage((prev) => (prev === msg ? null : prev));
+    }, 3400);
+  }, []);
+
+  const stopQrCamera = useCallback(() => {
+    if (cameraStreamRef.current) {
+      cameraStreamRef.current.getTracks().forEach((t) => t.stop());
+      cameraStreamRef.current = null;
+    }
+    setIsCameraActive(false);
+  }, []);
+
+  const applyAccountPayload = useCallback(
+    (
+      data: {
+        authenticated?: boolean;
+        authMode?: AuthMode | null;
+        googleOAuthEnabled?: boolean;
+        account?: DbAccountPublic | null;
+        accounts?: DbAccountPublic[];
+        activeTickets?: VisitorTicket[];
+        historyTickets?: VisitorTicket[];
+        rideStatuses?: Record<AttractionId, RideOperationalSummary>;
+      },
+      options?: { persistAccountId?: boolean }
+    ) => {
+      if (typeof data.googleOAuthEnabled === "boolean") {
+        setGoogleOAuthEnabled(data.googleOAuthEnabled);
+      }
+      if (data.rideStatuses) {
+        setRideStatuses({
+          "sqp-express":
+            data.rideStatuses["sqp-express"]?.operationalStatus ?? "BUKA",
+          "adventure-ropes":
+            data.rideStatuses["adventure-ropes"]?.operationalStatus ?? "BUKA",
+          "wall-climbing":
+            data.rideStatuses["wall-climbing"]?.operationalStatus ?? "BUKA",
+        });
+        setAdventureRopesRainSuspended(
+          Boolean(data.rideStatuses["adventure-ropes"]?.weatherSuspended)
+        );
+      }
+      if (data.accounts) {
+        setDbAccounts(data.accounts);
+      }
+      if (data.account) {
+        setCurrentAccountId(data.account.id);
+        setAuthMode(data.account.isGuest ? "guest" : "google");
+        if (options?.persistAccountId !== false) {
+          try {
+            if (data.account.isGuest) {
+              window.localStorage.removeItem("sqp_active_account_id");
+            } else {
+              window.localStorage.setItem(
+                "sqp_active_account_id",
+                data.account.id
+              );
+            }
+          } catch {
+            // Ignore storage error
+          }
+        }
+        if (!data.account.isGuest) {
+          setUserProfile({
+            username: data.account.username,
+            fullName: data.account.fullName,
+            email: data.account.email,
+            phone: data.account.phone,
+          });
+        }
+      }
+      if (data.activeTickets) {
+        setTickets(data.activeTickets);
+        setSelectedTicketId((prev) => {
+          if (prev && data.activeTickets?.some((t) => t.id === prev)) {
+            return prev;
+          }
+          return data.activeTickets?.[0]?.id || "";
+        });
+      }
+      if (data.historyTickets) {
+        setHistoryTickets(data.historyTickets);
+      }
+    },
+    []
+  );
+
+  const syncAvailableWorkerQrs = useCallback(async () => {
+    try {
+      const res = await fetch("/api/db/worker-qr", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = (await res.json()) as { qrs?: WorkerQrTicketRecord[] };
+      if (data.qrs) {
+        setAvailableWorkerQrs(data.qrs);
+      }
+    } catch {
+      // Ignore transient network hiccup
+    }
+  }, []);
+
+  const openScannerModal = useCallback(
+    (mode: "qr-claim" | "pos-ocr" = "qr-claim") => {
+      setScannerMode(mode);
+      setQrScanError(null);
+      setShowReceiptScannerModal(true);
+      void syncAvailableWorkerQrs();
+    },
+    [syncAvailableWorkerQrs]
+  );
+
+  const closeScannerModal = useCallback(() => {
+    stopQrCamera();
+    setShowReceiptScannerModal(false);
+  }, [stopQrCamera]);
+
+  const syncAccountFromDb = useCallback(
+    async (accountIdToLoad: string) => {
+      if (!accountIdToLoad) return;
+      setIsSyncingDb(true);
+      try {
+        const res = await fetch(
+          `/api/db/accounts?accountId=${encodeURIComponent(accountIdToLoad)}`,
+          { cache: "no-store" }
+        );
+        if (res.ok) {
+          const data = await res.json();
+          applyAccountPayload(data);
+        }
+      } catch {
+        // Keep current client state
+      } finally {
+        setIsSyncingDb(false);
+      }
+    },
+    [applyAccountPayload]
+  );
+
+  // Initial Persistent Session Bootstrap + Deep-Link ?claim= Handling
+  useEffect(() => {
+    let cancelled = false;
+
+    const bootstrapSession = async () => {
+      let savedNonGuestId = "";
+      try {
+        const raw = window.localStorage.getItem("sqp_active_account_id") || "";
+        if (raw && !raw.startsWith("guest-") && raw !== "acc-guest") {
+          savedNonGuestId = raw;
+        }
+      } catch {
+        savedNonGuestId = "";
+      }
+
+      let claimCodeFromUrl: string | null = null;
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const rawClaimParam = params.get("claim") || params.get("qr");
+        if (rawClaimParam) {
+          claimCodeFromUrl =
+            extractClaimCodeFromQrPayload(rawClaimParam) ||
+            rawClaimParam.trim().toUpperCase();
+        }
+      } catch {
+        claimCodeFromUrl = null;
+      }
+
+      try {
+        const query = savedNonGuestId
+          ? `?accountId=${encodeURIComponent(savedNonGuestId)}`
+          : "";
+        const sessionRes = await fetch(`/api/db/visitor-session${query}`, {
+          credentials: "include",
+          cache: "no-store",
+        });
+
+        if (cancelled) return;
+
+        let activeAccountId = "";
+        let isAuthed = false;
+
+        if (sessionRes.ok) {
+          const sessionData = await sessionRes.json();
+          applyAccountPayload(sessionData, { persistAccountId: false });
+          if (sessionData.authenticated && sessionData.account?.id) {
+            isAuthed = true;
+            activeAccountId = sessionData.account.id;
+          }
+        }
+
+        if (
+          claimCodeFromUrl &&
+          autoClaimStartedRef.current !== claimCodeFromUrl
+        ) {
+          autoClaimStartedRef.current = claimCodeFromUrl;
+
+          // Ensure unauthenticated deep-link scans get an isolated persistent Guest session
+          if (!isAuthed || !activeAccountId) {
+            const guestRes = await fetch("/api/db/visitor-session/guest", {
+              method: "POST",
+              credentials: "include",
+            });
+            if (guestRes.ok) {
+              const guestData = await guestRes.json();
+              applyAccountPayload(guestData);
+              activeAccountId = guestData.account?.id || "";
+              isAuthed = Boolean(activeAccountId);
+            }
+          }
+
+          if (isAuthed && activeAccountId) {
+            setIsClaimingQr(true);
+            const claimRes = await fetch("/api/db/tickets", {
+              method: "POST",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({
+                action: "claim-qr",
+                accountId: activeAccountId,
+                claimCode: claimCodeFromUrl,
+              }),
+            });
+            const claimData = await claimRes.json();
+            if (!cancelled) {
+              if (claimRes.ok) {
+                applyAccountPayload(claimData);
+                if (claimData.workerQrs) {
+                  setAvailableWorkerQrs(claimData.workerQrs);
+                }
+                if (claimData.ticket) {
+                  setSelectedTicketId(claimData.ticket.id);
+                  setSelectedAttractionId(claimData.ticket.attractionId);
+                  setReadyTicketId(claimData.ticket.id);
+                }
+                setActiveScreen("ticket-ready");
+              } else {
+                await syncAccountFromDb(activeAccountId);
+                await syncAvailableWorkerQrs();
+                setActiveScreen("home");
+                setQrCodeInput(claimCodeFromUrl);
+                setQrScanError(
+                  claimData.error ||
+                    VISITOR_COPY[langRef.current].scanner.errors.claimFailed
+                );
+                setScannerMode("qr-claim");
+                setShowReceiptScannerModal(true);
+              }
+              setIsClaimingQr(false);
+            }
+            try {
+              window.history.replaceState({}, "", window.location.pathname);
+            } catch {
+              // Ignore history error
+            }
+            if (!cancelled) setSessionChecked(true);
+            return;
+          }
+        }
+
+        if (!cancelled) {
+          setActiveScreen(isAuthed ? "home" : "login");
+          setSessionChecked(true);
+          void syncAvailableWorkerQrs();
+        }
+      } catch {
+        if (!cancelled) {
+          setActiveScreen("login");
+          setSessionChecked(true);
+        }
+      }
+    };
+
+    void bootstrapSession();
+    return () => {
+      cancelled = true;
+    };
+  }, [applyAccountPayload, syncAccountFromDb, syncAvailableWorkerQrs]);
+
+  useEffect(() => {
+    return () => {
+      if (cameraStreamRef.current) {
+        cameraStreamRef.current.getTracks().forEach((t) => t.stop());
+        cameraStreamRef.current = null;
+      }
+    };
+  }, []);
+
+  // Background Live Sync with Worker operational status (BUKA / JEDA / TUTUP) & ticket expiry
+  useEffect(() => {
+    if (!sessionChecked || !currentAccountId || activeScreen === "login") {
+      return;
+    }
+    const timer = window.setInterval(async () => {
+      try {
+        const res = await fetch(
+          `/api/db/accounts?accountId=${encodeURIComponent(currentAccountId)}`,
+          { cache: "no-store" }
+        );
+        if (res.ok) {
+          applyAccountPayload(await res.json(), { persistAccountId: false });
+        }
+      } catch {
+        // Ignore transient offline hiccup
+      }
+    }, 5000);
+    return () => window.clearInterval(timer);
+  }, [sessionChecked, currentAccountId, activeScreen, applyAccountPayload]);
+
+  const currentAttraction = getLocalizedAttraction(selectedAttractionId, lang);
+  const currentTicket =
+    tickets.find((t) => t.id === selectedTicketId) ||
+    tickets[0] ||
+    historyTickets[0];
+  const readyTicket =
+    tickets.find((t) => t.id === readyTicketId) || currentTicket;
+
+  const isMultiColumnLayout =
+    device.category === "desktop" || device.category === "tablet";
+
+  // Navigation Helpers
+  const openAttractionDetail = (attractionId: AttractionId) => {
+    setSelectedAttractionId(attractionId);
+    setActiveScreen("attraction-detail");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const openTicketQueueView = (ticketId: string) => {
+    const found = tickets.find((t) => t.id === ticketId);
+    if (found) {
+      setSelectedTicketId(found.id);
+      setSelectedAttractionId(found.attractionId);
+      setSelectedRopesSubActivity(null);
+      if (
+        found.attractionId === "adventure-ropes" &&
+        found.queueStatus === "in_queue"
+      ) {
+        setActiveScreen("ropes-queues");
+        window.scrollTo({ top: 0, behavior: "smooth" });
+        return;
+      }
+    }
+    setActiveScreen("ticket-queue");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const openTicketForAttraction = (attractionId: AttractionId) => {
+    const found = tickets.find((t) => t.attractionId === attractionId);
+    if (found) {
+      openTicketQueueView(found.id);
+      return;
+    }
+
+    if (attractionId === "sqp-express" || attractionId === "adventure-ropes") {
+      openScannerModal("qr-claim");
+      triggerToast(
+        lang === "id"
+          ? `Pindai QR dari petugas untuk klaim tiket ${ATTRACTIONS[attractionId].name}.`
+          : `Scan a staff QR to claim your ${ATTRACTIONS[attractionId].name} ticket.`
+      );
+      return;
+    }
+
+    // Wall Climbing Free Pass -> Figma 492:6899 confirmation modal
+    setShowClaimWallModal(true);
+  };
+
+  const handleConfirmClaimWallClimbing = async () => {
+    setShowClaimWallModal(false);
+    const attr = ATTRACTIONS["wall-climbing"];
+    const newTkt: VisitorTicket = {
+      id: `tkt-wall-climbing-${Date.now()}`,
+      receiptId: `FREE-${String(Date.now()).slice(-6)}`,
+      attractionId: "wall-climbing",
+      attractionName: attr.name,
+      cardThumbImage: attr.cardImage,
+      myTicketsIllustration: attr.ticketIllustration,
+      myTicketsBg: attr.ticketCardBg,
+      guestSummaryHome: copy.tickets.wallClaimHomeSummary,
+      guestSummaryMyTickets: copy.tickets.wallClaimListSummary,
+      holderName: holderDisplayName,
+      membersLabel: copy.tickets.wallClaimMembers,
+      validDateLine1: copy.tickets.wallClaimValidToday,
+      validDateLine2: "08.00 - 18.00",
+      includes: copy.tickets.wallClaimIncludes,
+      queueStatus: "not_joined",
+      queuePosition: "W1N08",
+      queueNodes: ["W1N06", "W1N07", "YOU"],
+      estimatedBoardingTime: "16:45",
+      joinedQueueAt: "15.30",
+    };
+
+    try {
+      const res = await fetch("/api/db/tickets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "add-tickets",
+          accountId: currentAccountId,
+          tickets: [newTkt],
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        applyAccountPayload(data);
+        const createdId = data.activeTickets?.[0]?.id || newTkt.id;
+        setSelectedTicketId(createdId);
+        setReadyTicketId(createdId);
+      } else {
+        setTickets((prev) => [newTkt, ...prev]);
+        setSelectedTicketId(newTkt.id);
+        setReadyTicketId(newTkt.id);
+      }
+    } catch {
+      setTickets((prev) => [newTkt, ...prev]);
+      setSelectedTicketId(newTkt.id);
+      setReadyTicketId(newTkt.id);
+    }
+
+    setSelectedAttractionId("wall-climbing");
+    setActiveScreen("ticket-ready");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const handleRequestJoinQueue = (ticketId: string) => {
+    const tkt = tickets.find((t) => t.id === ticketId);
+    if (!tkt) return;
+
+    if (tkt.isExpired) {
+      triggerToast(copy.queue.expiredWarning);
+      return;
+    }
+
+    const opStatus = rideStatuses[tkt.attractionId];
+    if (opStatus === "JEDA") {
+      triggerToast(copy.queue.pausedWarning(tkt.attractionName));
+      return;
+    }
+    if (opStatus === "TUTUP") {
+      triggerToast(copy.queue.closedWarning(tkt.attractionName));
+      return;
+    }
+
+    setPendingJoinQueueTicketId(ticketId);
+  };
+
+  const handleConfirmJoinQueue = async () => {
+    const ticketId = pendingJoinQueueTicketId;
+    if (!ticketId) return;
+    setPendingJoinQueueTicketId(null);
+
+    const tkt = tickets.find((t) => t.id === ticketId);
+    if (!tkt) return;
+
+    try {
+      const res = await fetch("/api/db/tickets", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          accountId: currentAccountId,
+          ticketId,
+          action: "join_queue",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        triggerToast(data.error || copy.errors.joinQueueFailed);
+        await syncAccountFromDb(currentAccountId);
+        return;
+      }
+      applyAccountPayload(data);
+      triggerToast(
+        lang === "id"
+          ? `Berhasil masuk antrean ${tkt.attractionName}! Posisi: ${
+              data.ticket?.queuePosition ?? tkt.queuePosition
+            }`
+          : `Joined virtual queue for ${tkt.attractionName}! Position: ${
+              data.ticket?.queuePosition ?? tkt.queuePosition
+            }`
+      );
+      if (tkt.attractionId === "adventure-ropes") {
+        setSelectedRopesSubActivity(null);
+        setActiveScreen("ropes-queues");
+      }
+    } catch {
+      triggerToast(copy.errors.dbConnectFailed);
+    }
+  };
+
+  const handleConfirmUseTicket = async () => {
+    if (!currentTicket) return;
+    setShowUseTicketModal(false);
+
+    try {
+      const res = await fetch("/api/db/tickets", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          accountId: currentAccountId,
+          ticketId: currentTicket.id,
+          action: "use_ticket",
+        }),
+      });
+      if (res.ok) {
+        applyAccountPayload(await res.json());
+      } else {
+        const usedTicket: VisitorTicket = {
+          ...currentTicket,
+          queueStatus: "used",
+          usedDateText: copy.tickets.todayLabel,
+        };
+        setHistoryTickets((prev) => [usedTicket, ...prev]);
+        setTickets((prev) => prev.filter((t) => t.id !== currentTicket.id));
+      }
+    } catch {
+      const usedTicket: VisitorTicket = {
+        ...currentTicket,
+        queueStatus: "used",
+        usedDateText: copy.tickets.todayLabel,
+      };
+      setHistoryTickets((prev) => [usedTicket, ...prev]);
+      setTickets((prev) => prev.filter((t) => t.id !== currentTicket.id));
+    }
+
+    setSelectedRopesSubActivity(null);
+    setTicketsTab("my-history");
+    setActiveScreen("tickets");
+    triggerToast(
+      lang === "id"
+        ? `Tiket ${currentTicket.attractionName} selesai dikonfirmasi!`
+        : `Ticket for ${currentTicket.attractionName} confirmed!`
+    );
+  };
+
+  // Persistent Guest & Hybrid Google OAuth Handlers
+  const handleContinueAsGuest = async () => {
+    setIsAuthLoading(true);
+    try {
+      const res = await fetch("/api/db/visitor-session/guest", {
+        method: "POST",
+        credentials: "include",
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        triggerToast(data.error || copy.errors.guestSessionFailed);
+        return;
+      }
+      applyAccountPayload(data);
+      setShowGoogleOAuthChooser(false);
+      setActiveScreen(data.returningDevice ? "home" : "onboarding");
+      triggerToast(
+        lang === "id"
+          ? data.returningDevice
+            ? "Perangkat tamu dikenali — tiket dipulihkan!"
+            : "Masuk sebagai Tamu"
+          : data.returningDevice
+            ? "Welcome back! Your guest tickets are restored."
+            : "Continuing as Guest"
+      );
+    } catch {
+      triggerToast(copy.errors.serverConnectFailed);
+    } finally {
+      setIsAuthLoading(false);
+    }
+  };
+
+  const handleGoogleSignInRequest = async (payload: {
+    idToken?: string;
+    accountId?: string;
+  }) => {
+    setIsAuthLoading(true);
+    const wasOnProfile = activeScreen === "profile";
+    try {
+      const res = await fetch("/api/db/visitor-session/google", {
+        method: "POST",
+        credentials: "include",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        triggerToast(data.error || copy.errors.googleSignInFailed);
+        return;
+      }
+      applyAccountPayload(data);
+      setShowGoogleOAuthChooser(false);
+
+      const migratedCount = Number(data.migratedTicketCount || 0);
+      if (wasOnProfile) {
+        setProfileSubView("main");
+        triggerToast(
+          migratedCount > 0
+            ? lang === "id"
+              ? `Akun ditautkan! ${migratedCount} tiket tamu dipindahkan.`
+              : `Signed in! ${migratedCount} guest ticket(s) saved to your account.`
+            : lang === "id"
+              ? `Masuk sebagai ${data.account?.fullName || data.account?.username}`
+              : `Signed in as ${data.account?.fullName || data.account?.username}`
+        );
+      } else {
+        setActiveScreen("onboarding");
+        triggerToast(
+          migratedCount > 0
+            ? lang === "id"
+              ? `Selamat datang! ${migratedCount} tiket tamu tersimpan.`
+              : `Welcome! ${migratedCount} guest ticket(s) synced.`
+            : lang === "id"
+              ? `Masuk sebagai ${data.account?.fullName || data.account?.username}`
+              : `Signed in as ${data.account?.fullName || data.account?.username}`
+        );
+      }
+    } catch {
+      triggerToast(copy.errors.serverConnectFailed);
+    } finally {
+      setIsAuthLoading(false);
+    }
+  };
+
+  const handleGoogleSignInRequestRef = useRef(handleGoogleSignInRequest);
+  useEffect(() => {
+    handleGoogleSignInRequestRef.current = handleGoogleSignInRequest;
+  });
+
+  const initGsiAndRenderChooser = useCallback(() => {
+    if (!useLiveGsi || !publicGoogleClientId) return false;
+    const gsi = window.google?.accounts?.id;
+    if (!gsi) return false;
+    gsi.initialize({
+      client_id: publicGoogleClientId,
+      callback: (res) => {
+        if (res.credential) {
+          void handleGoogleSignInRequestRef.current({ idToken: res.credential });
+        }
+      },
+    });
+    if (chooserGsiRef.current) {
+      chooserGsiRef.current.replaceChildren();
+      gsi.renderButton(chooserGsiRef.current, {
+        theme: "outline",
+        size: "large",
+        shape: "pill",
+        width: 307,
+        text: "continue_with",
+        locale: lang === "id" ? "id" : "en",
+      });
+      setChooserGsiReady(true);
+    }
+    return true;
+  }, [useLiveGsi, publicGoogleClientId, lang]);
+
+  useEffect(() => {
+    if (!showGoogleOAuthChooser || !useLiveGsi || !publicGoogleClientId) {
+      return;
+    }
+    if (initGsiAndRenderChooser()) return;
+
+    const scriptId = "sqp-google-gsi-client";
+    let script = document.getElementById(scriptId) as HTMLScriptElement | null;
+    if (!script) {
+      script = document.createElement("script");
+      script.id = scriptId;
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      script.defer = true;
+      document.head.appendChild(script);
+    }
+    const onLoad = () => {
+      initGsiAndRenderChooser();
+    };
+    script.addEventListener("load", onLoad);
+    return () => {
+      script?.removeEventListener("load", onLoad);
+    };
+  }, [showGoogleOAuthChooser, useLiveGsi, publicGoogleClientId, initGsiAndRenderChooser]);
+
+  const handleProfileGoogleUpgrade = () => {
+    if (!useLiveGsi || !publicGoogleClientId) {
+      setShowGoogleOAuthChooser(true);
+      return;
+    }
+    const triggerPromptOrChooser = () => {
+      const gsi = window.google?.accounts?.id as
+        | (NonNullable<NonNullable<Window["google"]>["accounts"]>["id"] & {
+            prompt?: (
+              cb?: (notification: {
+                isNotDisplayed?: () => boolean;
+                isSkippedMoment?: () => boolean;
+              }) => void
+            ) => void;
+          })
+        | undefined;
+      if (!gsi) {
+        setShowGoogleOAuthChooser(true);
+        return;
+      }
+      gsi.initialize({
+        client_id: publicGoogleClientId,
+        callback: (res) => {
+          if (res.credential) {
+            void handleGoogleSignInRequestRef.current({ idToken: res.credential });
+          }
+        },
+      });
+      if (typeof gsi.prompt === "function") {
+        gsi.prompt((notification) => {
+          if (
+            notification?.isNotDisplayed?.() ||
+            notification?.isSkippedMoment?.()
+          ) {
+            setShowGoogleOAuthChooser(true);
+          }
+        });
+      } else {
+        setShowGoogleOAuthChooser(true);
+      }
+    };
+
+    if (window.google?.accounts?.id) {
+      triggerPromptOrChooser();
+      return;
+    }
+
+    const scriptId = "sqp-google-gsi-client";
+    let script = document.getElementById(scriptId) as HTMLScriptElement | null;
+    if (!script) {
+      script = document.createElement("script");
+      script.id = scriptId;
+      script.src = "https://accounts.google.com/gsi/client";
+      script.async = true;
+      script.defer = true;
+      document.head.appendChild(script);
+    }
+    script.addEventListener("load", triggerPromptOrChooser, { once: true });
+    window.setTimeout(() => {
+      if (!window.google?.accounts?.id) {
+        setShowGoogleOAuthChooser(true);
+      }
+    }, 1500);
+  };
+
+  const handleLogoutConfirm = async () => {
+    setShowLogoutModal(false);
+    try {
+      await fetch("/api/db/visitor-session/logout", {
+        method: "POST",
+        credentials: "include",
+      });
+    } catch {
+      // Clear local state regardless
+    }
+    try {
+      window.localStorage.removeItem("sqp_active_account_id");
+    } catch {
+      // Ignore storage error
+    }
+    setCurrentAccountId("");
+    setTickets([]);
+    setHistoryTickets([]);
+    setSelectedTicketId("");
+    setReadyTicketId(null);
+    setSelectedRopesSubActivity(null);
+    setProfileSubView("main");
+    setActiveScreen("login");
+  };
+
+  // Worker QR Claim Handlers (SQP Express & Roll Glider)
+  const handleClaimWorkerQrCode = async (rawCode?: string) => {
+    const rawInput = rawCode ?? qrCodeInput;
+    const code = extractClaimCodeFromQrPayload(rawInput) ?? "";
+    if (!code) {
+      setQrScanError(copy.scanner.errors.enterQrFirst);
+      return;
+    }
+    setQrScanError(null);
+    setIsClaimingQr(true);
+    try {
+      const res = await fetch("/api/db/tickets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "claim-qr",
+          accountId: currentAccountId,
+          claimCode: code,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setQrScanError(data.error || copy.scanner.errors.claimFailed);
+        return;
+      }
+
+      applyAccountPayload(data);
+      if (data.workerQrs) {
+        setAvailableWorkerQrs(data.workerQrs);
+      }
+      if (data.ticket) {
+        setSelectedTicketId(data.ticket.id);
+        setSelectedAttractionId(data.ticket.attractionId);
+        setReadyTicketId(data.ticket.id);
+      }
+      stopQrCamera();
+      setQrCodeInput("");
+      setQrScanMethodNote("");
+      setShowReceiptScannerModal(false);
+      setActiveScreen("ticket-ready");
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch {
+      setQrScanError(copy.scanner.errors.dbConnectFailed);
+    } finally {
+      setIsClaimingQr(false);
+    }
+  };
+
+  const handleQrImageUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setQrScanError(null);
+    setQrScanMethodNote(copy.scanner.statusNotes.scanningQrImage);
+    try {
+      const decoded = await decodeUploadedQrImage(file);
+      if (decoded.claimCode) {
+        setQrCodeInput(decoded.claimCode);
+        setQrScanMethodNote(
+          copy.scanner.statusNotes.detectedMethod(
+            decoded.method,
+            decoded.claimCode
+          )
+        );
+        await handleClaimWorkerQrCode(decoded.claimCode);
+      } else {
+        setQrScanMethodNote("");
+        setQrScanError(copy.scanner.errors.qrNotReadable);
+      }
+    } catch {
+      setQrScanMethodNote("");
+      setQrScanError(copy.scanner.errors.qrFileReadFailed);
+    }
+  };
+
+  const handleStartLiveQrCamera = async () => {
+    setQrScanError(null);
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setQrScanError(copy.scanner.errors.cameraUnavailable);
+      return;
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({
+        video: { facingMode: "environment" },
+      });
+      cameraStreamRef.current = stream;
+      setIsCameraActive(true);
+      window.setTimeout(() => {
+        if (videoRef.current) {
+          videoRef.current.srcObject = stream;
+          videoRef.current.play().catch(() => undefined);
+        }
+      }, 60);
+
+      type BarcodeDetectorCtor = new (opts: { formats: string[] }) => {
+        detect: (src: ImageBitmapSource) => Promise<{ rawValue?: string }[]>;
+      };
+      const win = window as unknown as {
+        BarcodeDetector?: BarcodeDetectorCtor;
+      };
+      const detector =
+        typeof win.BarcodeDetector === "function"
+          ? new win.BarcodeDetector({ formats: ["qr_code"] })
+          : null;
+
+      setQrScanMethodNote(copy.scanner.statusNotes.cameraActive);
+
+      const scanCanvas = document.createElement("canvas");
+      const scanCtx = scanCanvas.getContext("2d", {
+        willReadFrequently: true,
+      });
+
+      const scanFrame = async () => {
+        if (!cameraStreamRef.current || !videoRef.current) return;
+        try {
+          if (
+            videoRef.current.readyState >= 2 &&
+            videoRef.current.videoWidth > 0 &&
+            videoRef.current.videoHeight > 0
+          ) {
+            const vw = videoRef.current.videoWidth;
+            const vh = videoRef.current.videoHeight;
+            const scale = Math.min(1, 720 / Math.max(vw, vh));
+            const cw = Math.max(1, Math.round(vw * scale));
+            const ch = Math.max(1, Math.round(vh * scale));
+            if (scanCanvas.width !== cw || scanCanvas.height !== ch) {
+              scanCanvas.width = cw;
+              scanCanvas.height = ch;
+            }
+
+            let rawPayload: string | null = null;
+            if (scanCtx) {
+              scanCtx.drawImage(videoRef.current, 0, 0, cw, ch);
+              const imageData = scanCtx.getImageData(0, 0, cw, ch);
+              rawPayload = decodeQrFromImageData(imageData);
+            }
+
+            if (!rawPayload && detector) {
+              const found = await detector.detect(videoRef.current);
+              rawPayload =
+                found.find((f) => Boolean(f.rawValue))?.rawValue ?? null;
+            }
+
+            if (rawPayload) {
+              const extractedCode =
+                extractClaimCodeFromQrPayload(rawPayload) ||
+                rawPayload.trim().toUpperCase();
+              setQrCodeInput(extractedCode);
+              setQrScanMethodNote(
+                copy.scanner.statusNotes.detectedCamera(extractedCode)
+              );
+              stopQrCamera();
+              await handleClaimWorkerQrCode(extractedCode);
+              return;
+            }
+          }
+        } catch {
+          // Continue polling
+        }
+        if (cameraStreamRef.current) {
+          window.setTimeout(scanFrame, 280);
+        }
+      };
+      window.setTimeout(scanFrame, 350);
+    } catch {
+      setQrScanError(copy.scanner.errors.cameraDenied);
+    }
+  };
+
+  // Receipt VLM Scan Handlers
+  const handleReceiptFileUpload = async (
+    e: React.ChangeEvent<HTMLInputElement>
+  ) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const scaled = await downsampleReceiptImage(file, 1024);
+      const uploadedObj = {
+        name: file.name,
+        dataUrl: scaled.dataUrl,
+        width: scaled.width,
+        height: scaled.height,
+        signature: scaled.signature,
+      };
+      setUploadedReceiptPreview(uploadedObj);
+      setIsScanningReceipt(true);
+      setLastScanResult(null);
+      const result = await scanReceiptWithBrowserVlm({
+        uploadedImage: uploadedObj,
+        holderDisplayName,
+        lang,
+        onStep: (step) => setVlmStepText(step),
+      });
+      setLastScanResult(result);
+    } catch {
+      triggerToast(copy.scanner.errors.receiptReadFailed);
+    } finally {
+      setIsScanningReceipt(false);
+      setVlmStepText("");
+    }
+  };
+
+  const handleRunVlmReceiptScan = async () => {
+    setIsScanningReceipt(true);
+    setLastScanResult(null);
+    try {
+      const result = await scanReceiptWithBrowserVlm({
+        preset: uploadedReceiptPreview ? undefined : selectedPresetReceipt,
+        uploadedImage: uploadedReceiptPreview || undefined,
+        holderDisplayName,
+        lang,
+        onStep: (step) => setVlmStepText(step),
+      });
+      setLastScanResult(result);
+    } finally {
+      setIsScanningReceipt(false);
+      setVlmStepText("");
+    }
+  };
+
+  const handleApplyScannedReceiptTickets = async () => {
+    if (!lastScanResult) return;
+    try {
+      const res = await fetch("/api/db/tickets", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action: "add-tickets",
+          accountId: currentAccountId,
+          tickets: lastScanResult.tickets,
+        }),
+      });
+      if (res.ok) {
+        const data = await res.json();
+        applyAccountPayload(data);
+        if (data.activeTickets?.[0]) {
+          setSelectedTicketId(data.activeTickets[0].id);
+          setSelectedAttractionId(data.activeTickets[0].attractionId);
+          setReadyTicketId(data.activeTickets[0].id);
+        }
+      } else {
+        setTickets((prev) => [...lastScanResult.tickets, ...prev]);
+        const first = lastScanResult.tickets[0];
+        if (first) {
+          setSelectedTicketId(first.id);
+          setReadyTicketId(first.id);
+        }
+      }
+    } catch {
+      setTickets((prev) => [...lastScanResult.tickets, ...prev]);
+      const first = lastScanResult.tickets[0];
+      if (first) {
+        setSelectedTicketId(first.id);
+        setReadyTicketId(first.id);
+      }
+    }
+
+    setShowReceiptScannerModal(false);
+    setActiveScreen("ticket-ready");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const validateUsername = (val: string): string | undefined => {
+    if (val.trim().length < 3) return copy.profile.validationUsername;
+    return undefined;
+  };
+
+  const validateEmail = (val: string): string | undefined => {
+    const trimmed = val.trim();
+    if (!trimmed || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed)) {
+      return copy.profile.validationEmail;
+    }
+    return undefined;
+  };
+
+  const bottomNavTab: "home" | "tickets" | "profile" =
+    activeScreen === "tickets"
+      ? "tickets"
+      : activeScreen === "profile"
+      ? "profile"
+      : "home";
+
+  const showFloatingNav =
+    sessionChecked &&
+    activeScreen !== "login" &&
+    activeScreen !== "onboarding" &&
+    activeScreen !== "ticket-ready";
+
+  // ============================================================================
+  // 1. HOME SCREEN (Figma 28:3584 — Warm Cream #FFF4DC Canvas, Profile Icon, Ticket Carousel)
+  // ============================================================================
+  const renderHomeScreen = () => (
+    <div className="w-full min-h-dvh md:min-h-[calc(100dvh-4rem)] pb-28 bg-[#FFF4DC]">
+      {/* Top Hero Banner with Top-Left Title, Top-Right Profile + Lang, Convex Warm Cream Curve */}
+      <div className="relative w-full overflow-hidden lg:rounded-t-[32px] lg:mt-4">
+        <div
+          className={`relative w-full ${
+            isMultiColumnLayout ? "h-[295px] md:h-[330px]" : "h-[268px]"
+          }`}
+        >
+          <img
+            src="/assets/visitor/hero-bg.png"
+            alt="Scientia Square Park"
+            fetchPriority="high"
+            width={1200}
+            height={330}
+            className="w-full h-full object-cover"
+          />
+          <div className="absolute inset-0 bg-gradient-to-b from-black/40 via-black/10 to-black/15" />
+
+          {/* Top Bar inside Hero: Hero Headline + Profile Icon & Lang Toggle */}
+          <div className="absolute top-6 left-5 right-5 md:top-8 md:left-8 md:right-8 flex items-start justify-between gap-3 z-10 text-white">
+            <div>
+              <h1 className="font-extrabold text-[28px] md:text-[36px] leading-[1.12] tracking-tight drop-shadow-[0_2px_6px_rgba(0,0,0,0.45)]">
+                {copy.home.heroTitle}
+              </h1>
+              <p className="font-medium text-[15px] md:text-[18px] text-white/95 leading-[1.28] mt-1.5 drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)]">
+                {copy.home.heroSubtitleLine1}
+                <br />
+                {copy.home.heroSubtitleLine2}
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2 shrink-0">
+              <VisitorLangToggle
+                lang={lang}
+                onChange={handleLanguageChange}
+                variant="glass"
+              />
+              <button
+                type="button"
+                aria-label={copy.home.profileAria}
+                onClick={() => {
+                  setProfileSubView("main");
+                  setActiveScreen("profile");
+                }}
+                className="w-[40px] h-[40px] rounded-full bg-white/95 hover:bg-white text-[#4D8B45] shadow-md flex items-center justify-center transition-transform hover:scale-105 cursor-pointer"
+              >
+                <svg
+                  className="w-6 h-6"
+                  viewBox="0 0 24 24"
+                  fill="currentColor"
+                  aria-hidden="true"
+                >
+                  <path d="M12 2a10 10 0 1 0 10 10A10 10 0 0 0 12 2m0 3.5a3.25 3.25 0 1 1-3.25 3.25A3.25 3.25 0 0 1 12 5.5m0 14a7.7 7.7 0 0 1-5.8-2.64c.03-1.92 3.87-2.98 5.8-2.98s5.77 1.06 5.8 2.98A7.7 7.7 0 0 1 12 19.5" />
+                </svg>
+              </button>
+            </div>
+          </div>
+
+          {/* Convex Warm Cream Arch at Bottom of Hero (Figma 93:32682 hero-curve.svg) */}
+          <div className="absolute -bottom-7 left-[-10%] right-[-10%] h-14 bg-[#FFF4DC] rounded-t-[50%] z-10" />
         </div>
-        <div className="flex flex-col gap-4 text-base font-medium sm:flex-row">
-          <a
-            className="flex h-12 w-full items-center justify-center gap-2 rounded-full bg-foreground px-5 text-background transition-colors hover:bg-[#383838] dark:hover:bg-[#ccc] md:w-[158px]"
-            href="https://vercel.com/new?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
-          >
-            <Image
-              className="dark:invert h-[14px] w-4"
-              src="/vercel.svg"
-              alt="Vercel logomark"
-              width={16}
-              height={14}
+      </div>
+
+      {/* Main Content Layout: 1-column Mobile, 2-column Tablet/Desktop */}
+      <div
+        className={`relative z-20 -mt-1 px-5 lg:px-0 ${
+          isMultiColumnLayout
+            ? "grid grid-cols-1 md:grid-cols-12 gap-8 items-start"
+            : "space-y-6"
+        }`}
+      >
+        {/* Column 1: Your Ticket Horizontal Carousel (Figma 28:3584 Frame 17) */}
+        <section className={isMultiColumnLayout ? "md:col-span-5" : ""}>
+          <div className="flex items-center justify-between gap-2 mb-3">
+            <h2 className="font-bold text-[17px] md:text-[19px] text-[#1E1E1E]">
+              {copy.home.yourTicketHeading}
+            </h2>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => openScannerModal("qr-claim")}
+                className="inline-flex items-center gap-1 bg-[#E8EFD9] hover:bg-[#dce7c6] text-[#4D8B45] font-bold text-[11.5px] px-3 py-1.5 rounded-full transition-colors cursor-pointer"
+              >
+                <span>📷 {copy.home.scanQrButton}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  setTicketsTab("my-tickets");
+                  setActiveScreen("tickets");
+                }}
+                className="text-[12.5px] font-bold text-[#4D8B45] hover:underline cursor-pointer"
+              >
+                {copy.home.seeAll} ({tickets.length})
+              </button>
+            </div>
+          </div>
+
+          {tickets.length === 0 ? (
+            <div className="bg-[#F6F9F2] border border-[#E2EAD9] rounded-[20px] p-6 text-center">
+              <p className="font-bold text-[15px] text-[#263B29]">
+                {copy.home.noTicketsTitle}
+              </p>
+              <p className="text-[12.5px] text-[#6B665C] mt-1">
+                {copy.home.noTicketsDesc}
+              </p>
+              <button
+                type="button"
+                onClick={() => openScannerModal("qr-claim")}
+                className="mt-3.5 bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-[12.5px] px-5 py-2.5 rounded-full cursor-pointer shadow-xs"
+              >
+                {copy.home.scanQrButton}
+              </button>
+            </div>
+          ) : (
+            <HomeTicketCarousel
+              tickets={tickets}
+              copy={copy}
+              onSelectTicket={openTicketQueueView}
             />
-            Deploy Now
-          </a>
-          <a
-            className="flex h-12 w-full items-center justify-center rounded-full border border-solid border-black/[.08] px-5 transition-colors hover:border-transparent hover:bg-black/[.04] dark:border-white/[.145] dark:hover:bg-[#1a1a1a] md:w-[158px]"
-            href="https://nextjs.org/docs?utm_source=create-next-app&utm_medium=appdir-template-tw&utm_campaign=create-next-app"
-            target="_blank"
-            rel="noopener noreferrer"
+          )}
+        </section>
+
+        {/* Column 2: Explore Attractions */}
+        <section className={isMultiColumnLayout ? "md:col-span-7" : ""}>
+          <h2 className="font-bold text-[17px] md:text-[19px] text-[#1E1E1E] mb-3">
+            {copy.home.exploreHeading}
+          </h2>
+
+          <div className="space-y-5">
+            {(
+              [
+                "sqp-express",
+                "adventure-ropes",
+                "wall-climbing",
+              ] as AttractionId[]
+            ).map((attrId) => {
+              const attr = getLocalizedAttraction(attrId, lang);
+              const opStatus = rideStatuses[attrId];
+              return (
+                <div
+                  key={attr.id}
+                  onClick={() => openAttractionDetail(attr.id)}
+                  className="group relative h-[205px] md:h-[225px] w-full rounded-[22px] overflow-hidden shadow-sm hover:shadow-md transition-all cursor-pointer bg-[#E8EFD9]"
+                >
+                  <img
+                    src={attr.cardImage}
+                    alt={attr.name}
+                    loading="lazy"
+                    width={640}
+                    height={225}
+                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
+                  />
+                  {(opStatus !== "BUKA" ||
+                    (attrId === "adventure-ropes" &&
+                      adventureRopesRainSuspended)) && (
+                    <span
+                      className={`absolute top-3 left-3 text-[11px] font-bold px-3 py-1 rounded-full shadow-xs ${
+                        opStatus === "TUTUP" ||
+                        (attrId === "adventure-ropes" &&
+                          adventureRopesRainSuspended)
+                          ? "bg-[#FCE8E6] text-[#B42318]"
+                          : "bg-[#FEF3C7] text-[#92400E]"
+                      }`}
+                    >
+                      {attrId === "adventure-ropes" &&
+                      adventureRopesRainSuspended
+                        ? copy.statuses.rainClosedShort
+                        : opStatus === "TUTUP"
+                          ? copy.statuses.closedShort
+                          : copy.statuses.pausedShort}
+                    </span>
+                  )}
+
+                  {/* Overlaid White Rounded Info Card at Bottom */}
+                  <div className="absolute bottom-2.5 left-2.5 right-2.5 bg-white rounded-[18px] px-4 py-3 shadow-xs flex items-center justify-between gap-3">
+                    <div className="min-w-0 flex-1">
+                      <h3 className="font-bold text-[15.5px] md:text-[16.5px] text-[#263B29] leading-tight truncate">
+                        {attr.name}
+                      </h3>
+                      <div className="mt-1 space-y-0.5 text-[11.5px] text-[#6B665C]">
+                        <div className="flex items-center gap-1.5">
+                          <img
+                            src="/assets/visitor/icon-clock.svg"
+                            alt=""
+                            className="w-3.5 h-3.5 shrink-0"
+                          />
+                          <span className="truncate">{attr.shortHours}</span>
+                        </div>
+                        <div className="flex items-center gap-1.5">
+                          <img
+                            src="/assets/visitor/icon-price-tag.svg"
+                            alt=""
+                            className="w-3.5 h-3.5 shrink-0"
+                          />
+                          <span className="font-medium text-[#6B665C]">
+                            {attr.shortPrice}
+                          </span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        openAttractionDetail(attr.id);
+                      }}
+                      className="bg-[#4D8B45] hover:bg-[#3b6e34] text-white font-semibold text-[12px] px-4 py-2 rounded-full shrink-0 transition-colors cursor-pointer"
+                    >
+                      {copy.home.viewDetail}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+      </div>
+    </div>
+  );
+
+  // ============================================================================
+  // 2. ATTRACTION DETAIL SCREEN (Figma 93:32996, 443:6687, 453:6801)
+  // ============================================================================
+  const renderAttractionDetailScreen = () => {
+    const attr = currentAttraction;
+    const isExpanded = expandedDescription[attr.id];
+    const alertEnabled = smartAlerts[attr.id];
+    const hasExistingTicket = tickets.some((t) => t.attractionId === attr.id);
+    const ctaText =
+      attr.id === "wall-climbing" && !hasExistingTicket
+        ? copy.detail.claimFreePass
+        : copy.detail.viewMyTicket;
+
+    return (
+      <div className="w-full pb-28 bg-white">
+        {/* Top Hero Image + Back Button */}
+        <div className="relative w-full h-[250px] md:h-[300px] lg:rounded-t-[28px] overflow-hidden">
+          <img
+            src={attr.heroImage}
+            alt={attr.name}
+            width={900}
+            height={300}
+            className="w-full h-full object-cover"
+          />
+
+          <button
+            type="button"
+            onClick={() => setActiveScreen("home")}
+            aria-label={copy.detail.backHomeAria}
+            className="absolute top-5 left-5 w-[46px] h-[46px] flex items-center justify-center rounded-full shadow-md hover:scale-105 active:scale-95 transition-transform cursor-pointer z-20"
           >
-            Documentation
-          </a>
+            <img
+              src="/assets/visitor/back-circle.svg"
+              alt=""
+              className="absolute inset-0 w-full h-full"
+            />
+            <img
+              src="/assets/visitor/back-arrow.svg"
+              alt=""
+              className="relative w-[14px] h-[21px] -ml-0.5"
+            />
+          </button>
         </div>
+
+        {/* Overlapping Fresh Lime (#A8C943) Rounded Top Banner */}
+        <div className="relative z-10 -mt-6 w-full bg-[#A8C943] rounded-t-[28px] pt-2.5 pb-7 flex items-center justify-center">
+          <div className="flex items-center gap-3 text-[#263B29] font-bold text-[15px]">
+            <span>
+              {attr.waitMinutes} {copy.detail.minWait}
+            </span>
+            <span className="h-4 w-[1.5px] bg-[#263B29]/60" />
+            <span>
+              {attr.inQueueCount} {copy.detail.inQueue}
+            </span>
+          </div>
+        </div>
+
+        {/* Overlapping Clean White (#FFFFFF) Main Sheet */}
+        <div className="relative z-20 -mt-4 bg-white rounded-t-[28px] px-5 lg:px-8 pt-5">
+          {/* Header Row */}
+          <div className="flex items-start justify-between gap-2">
+            <div className="flex items-center gap-3">
+              <img
+                src={attr.avatarImage}
+                alt={attr.name}
+                width={56}
+                height={56}
+                className="w-[56px] h-[56px] rounded-full object-cover shrink-0 shadow-xs"
+              />
+              <div>
+                <h1 className="font-bold text-[20px] md:text-[24px] text-[#263B29] leading-tight">
+                  {attr.name}
+                </h1>
+                <span className="inline-block mt-1 bg-[#E8EFD9] text-[#263B29] font-semibold text-[11.5px] px-3 py-1 rounded-full">
+                  {attr.category}
+                </span>
+              </div>
+            </div>
+
+            <span
+              className={`mt-1 font-semibold text-[12px] px-3 py-1 rounded-full inline-flex items-center gap-1.5 shrink-0 ${
+                rideStatuses[attr.id] === "TUTUP"
+                  ? "bg-[#FCE8E6] text-[#B42318]"
+                  : rideStatuses[attr.id] === "JEDA"
+                    ? "bg-[#FEF3C7] text-[#92400E]"
+                    : "bg-[#E8EFD9] text-[#4D8B45]"
+              }`}
+            >
+              <span
+                className={`w-2 h-2 rounded-full ${
+                  rideStatuses[attr.id] === "TUTUP"
+                    ? "bg-[#B42318]"
+                    : rideStatuses[attr.id] === "JEDA"
+                      ? "bg-[#D97706]"
+                      : "bg-[#4D8B45]"
+                }`}
+              />
+              {rideStatuses[attr.id] === "TUTUP"
+                ? copy.statuses.closedShort
+                : rideStatuses[attr.id] === "JEDA"
+                  ? copy.statuses.pausedShort
+                  : copy.statuses.open}
+            </span>
+          </div>
+
+          {/* Description Section */}
+          <div className="mt-4">
+            <h2 className="font-bold text-[16px] text-[#263B29] mb-1">
+              {copy.detail.description}
+            </h2>
+            <p className="text-[13px] text-[#6B665C] leading-relaxed">
+              {attr.id === "sqp-express" && !isExpanded ? (
+                <>
+                  {attr.collapsedDescription ?? attr.description}{" "}
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setExpandedDescription((prev) => ({
+                        ...prev,
+                        [attr.id]: true,
+                      }))
+                    }
+                    className="text-[#F28C28] font-semibold hover:underline cursor-pointer"
+                  >
+                    {copy.detail.readMore}
+                  </button>
+                </>
+              ) : (
+                <>
+                  {attr.description}{" "}
+                  {attr.id === "sqp-express" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setExpandedDescription((prev) => ({
+                          ...prev,
+                          [attr.id]: false,
+                        }))
+                      }
+                      className="text-[#F28C28] font-semibold hover:underline cursor-pointer"
+                    >
+                      {copy.detail.showLess}
+                    </button>
+                  )}
+                </>
+              )}
+            </p>
+          </div>
+
+          {attr.id === "adventure-ropes" && (
+            <div
+              role={adventureRopesRainSuspended ? "alert" : "note"}
+              className={`mt-4 rounded-[18px] px-4 py-3 text-[12.5px] font-semibold border ${
+                adventureRopesRainSuspended
+                  ? "bg-[#FCE8E6] border-[#F5C2BE] text-[#B42318]"
+                  : "bg-[#FEF6E0] border-[#F2C94C]/60 text-[#7A5200]"
+              }`}
+            >
+              <span className="font-extrabold">
+                {copy.queue.rainNoticeTitle}:{" "}
+              </span>
+              {copy.queue.rainWarning}
+            </div>
+          )}
+
+          {/* Smart Alerts Card (#E8EFD9) */}
+          <div className="mt-4 bg-[#E8EFD9] rounded-[18px] px-4 py-3.5 flex items-center justify-between gap-3">
+            <div className="flex items-center gap-3.5">
+              <img
+                src="/assets/visitor/icon-bell.svg"
+                alt=""
+                className="w-[23px] h-[27px] shrink-0"
+              />
+              <div>
+                <h3 className="font-bold text-[14px] text-[#263B29]">
+                  {copy.detail.smartAlerts}
+                </h3>
+                <p className="text-[11.5px] text-[#6B665C]">
+                  {copy.detail.smartAlertsSub}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              role="switch"
+              aria-label={copy.detail.smartAlerts}
+              aria-checked={alertEnabled}
+              onClick={() => {
+                const nextVal = !alertEnabled;
+                setSmartAlerts((prev) => ({ ...prev, [attr.id]: nextVal }));
+                triggerToast(
+                  nextVal
+                    ? `${copy.detail.smartAlerts}: ${copy.detail.smartAlertOn} (${attr.name})`
+                    : `${copy.detail.smartAlerts}: ${copy.detail.smartAlertOff} (${attr.name})`
+                );
+              }}
+              className={`w-[58px] h-[30px] rounded-full p-1 transition-colors flex items-center cursor-pointer ${
+                alertEnabled ? "bg-[#558B2F]" : "bg-[#6B665C]/40"
+              }`}
+            >
+              <span
+                className={`w-[22px] h-[22px] rounded-full bg-white shadow-xs transition-transform ${
+                  alertEnabled ? "translate-x-[28px]" : "translate-x-0"
+                }`}
+              />
+            </button>
+          </div>
+
+          {/* Requirements & Safety / Hours / Price */}
+          <div
+            className={`mt-4 ${
+              isMultiColumnLayout
+                ? "grid grid-cols-1 md:grid-cols-2 gap-5 items-start"
+                : "space-y-4"
+            }`}
+          >
+            <div>
+              <h2 className="font-bold text-[16px] text-[#263B29] mb-2">
+                {copy.detail.requirements}
+              </h2>
+              <div className="bg-[#E8EFD9] rounded-[18px] px-4 py-1 divide-y divide-[#263B29]/10">
+                {attr.requirements.map((req, idx) => (
+                  <div
+                    key={idx}
+                    className="py-3 flex items-start gap-3 text-[12.5px]"
+                  >
+                    <div
+                      className={`flex items-center gap-2.5 shrink-0 ${
+                        req.value || req.bullets ? "w-[130px]" : "flex-1"
+                      }`}
+                    >
+                      <img
+                        src={req.icon}
+                        alt=""
+                        className="w-[20px] h-[20px] object-contain shrink-0"
+                      />
+                      <span className="font-bold text-[#263B29]">
+                        {req.label}{" "}
+                        {!req.bullets &&
+                          attr.id === "wall-climbing" &&
+                          req.value && (
+                            <span className="font-normal text-[#6B665C]">
+                              {req.value}
+                            </span>
+                          )}
+                      </span>
+                    </div>
+
+                    {req.value && attr.id !== "wall-climbing" && (
+                      <div className="flex-1 text-[#6B665C] leading-snug">
+                        {req.value}
+                      </div>
+                    )}
+
+                    {req.bullets && (
+                      <ul className="flex-1 list-disc list-inside text-[#263B29] space-y-0.5 leading-snug">
+                        {req.bullets.map((b, i) => (
+                          <li key={i}>{b}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-3.5">
+              {attr.safetyBullets.length > 0 && (
+                <div>
+                  {attr.showSafetyHeading && (
+                    <h2 className="font-bold text-[16px] text-[#263B29] mb-2">
+                      {copy.detail.safetyInfo}
+                    </h2>
+                  )}
+                  <div className="bg-[#E8EFD9] rounded-[18px] p-4 flex items-center gap-3.5">
+                    <img
+                      src={attr.safetyIcon}
+                      alt=""
+                      className="w-[24px] h-[24px] shrink-0"
+                    />
+                    {attr.safetyBullets.length === 1 ? (
+                      <p className="text-[12.5px] text-[#263B29] leading-snug">
+                        {attr.safetyBullets[0]}
+                      </p>
+                    ) : (
+                      <ul className="list-disc list-inside text-[12.5px] text-[#263B29] space-y-1 leading-snug">
+                        {attr.safetyBullets.map((item, idx) => (
+                          <li key={idx}>{item}</li>
+                        ))}
+                      </ul>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              <div className="bg-[#E8EFD9] rounded-[18px] px-4 py-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <img
+                    src="/assets/visitor/icon-calendar.svg"
+                    alt=""
+                    className="w-[24px] h-[24px]"
+                  />
+                  <span className="font-bold text-[14px] text-[#263B29]">
+                    {copy.detail.operatingHours}
+                  </span>
+                </div>
+                <div className="text-[11.5px] text-[#263B29] text-left space-y-0.5">
+                  {attr.operatingHours.map((oh, idx) => (
+                    <p key={idx}>
+                      <span className="font-bold">{oh.label}</span> {oh.value}
+                    </p>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-[#E8EFD9] rounded-[18px] px-4 py-3.5 flex items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 shrink-0">
+                  <img
+                    src="/assets/visitor/icon-price-tag.svg"
+                    alt=""
+                    className="w-[25px] h-[25px]"
+                  />
+                  <span className="font-bold text-[14px] text-[#263B29]">
+                    {copy.detail.price}
+                  </span>
+                </div>
+
+                {attr.priceSummary ? (
+                  <div className="flex-1 text-center">
+                    <span className="font-bold text-[16px] text-[#263B29]">
+                      {attr.priceSummary}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="text-[11.5px] text-[#263B29] space-y-1.5">
+                    {attr.priceTiers?.map((tier, idx) => (
+                      <div key={idx} className="flex items-start gap-2">
+                        <span className="font-bold w-[76px] shrink-0">
+                          {tier.name}
+                        </span>
+                        <div>
+                          {tier.items.map((it, i) => (
+                            <p key={i}>{it}</p>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Primary Pill CTA Button */}
+          <div className="mt-6 flex justify-center">
+            <button
+              type="button"
+              onClick={() => openTicketForAttraction(attr.id)}
+              className="w-full max-w-[290px] h-[48px] bg-[#4D8B45] hover:bg-[#3d7236] active:scale-[0.99] text-white font-bold text-[16px] rounded-full shadow-md transition-all cursor-pointer"
+            >
+              {ctaText}
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // ============================================================================
+  // 3. TICKET & VIRTUAL QUEUE SCREEN (Figma 28:3585, 62:15900, 288:4254)
+  // ============================================================================
+  const renderTicketQueueScreen = () => {
+    const tkt = currentTicket;
+    if (!tkt) {
+      return (
+        <div className="w-full px-5 pt-10 pb-28 max-w-md mx-auto text-center space-y-4">
+          <div className="bg-[#F6F9F2] border border-[#E2EAD9] rounded-[28px] p-8 space-y-3">
+            <h2 className="font-extrabold text-[22px] text-[#263B29]">
+              {copy.queue.emptyTitle}
+            </h2>
+            <p className="text-[13.5px] text-[#6B665C]">
+              {copy.queue.emptyDesc}
+            </p>
+            <div className="pt-2 flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => openScannerModal("qr-claim")}
+                className="bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-[14px] py-3 rounded-full cursor-pointer"
+              >
+                📷 {copy.queue.scanQrCta}
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveScreen("home")}
+                className="bg-[#E8EFD9] text-[#263B29] font-bold text-[13.5px] py-2.5 rounded-full cursor-pointer"
+              >
+                ← {copy.queue.backHome}
+              </button>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    const attr = getLocalizedAttraction(tkt.attractionId, lang);
+    const isInQueue = tkt.queueStatus === "in_queue";
+    const isUsed = tkt.queueStatus === "used";
+    const opStatus = rideStatuses[tkt.attractionId];
+    const isRainBlocked =
+      tkt.attractionId === "adventure-ropes" && adventureRopesRainSuspended;
+    const isJoinBlocked =
+      opStatus !== "BUKA" || Boolean(tkt.isExpired) || isRainBlocked;
+    const threeNodes = buildCompactThreeQueueNodes(tkt);
+
+    const displayRideName =
+      tkt.attractionId === "adventure-ropes" && selectedRopesSubActivity
+        ? selectedRopesSubActivity.name
+        : tkt.attractionName;
+
+    const displayPosition =
+      tkt.attractionId === "adventure-ropes" && selectedRopesSubActivity
+        ? `${tkt.queuePosition}-${
+            copy.ropesHub.activities.findIndex(
+              (a) => a.id === selectedRopesSubActivity.id
+            ) + 1
+          }`
+        : tkt.queuePosition;
+
+    const handleQueueBack = () => {
+      if (
+        tkt.attractionId === "adventure-ropes" &&
+        isInQueue &&
+        selectedRopesSubActivity
+      ) {
+        setSelectedRopesSubActivity(null);
+        setActiveScreen("ropes-queues");
+      } else {
+        setActiveScreen("tickets");
+      }
+    };
+
+    return (
+      <div className="relative w-full min-h-dvh md:min-h-[calc(100dvh-4rem)] pb-32 overflow-hidden">
+        {/* Full-bleed Blurred Park Backdrop (Figma 62:15900 / 288:4254) */}
+        <img
+          src="/assets/visitor/queue-backdrop.png"
+          alt=""
+          aria-hidden="true"
+          className="absolute inset-0 w-full h-full object-cover scale-105"
+        />
+        <div className="absolute inset-0 bg-[#1B331F]/65 backdrop-blur-md" />
+
+        <div className="relative z-10 max-w-[440px] mx-auto px-5 pt-6">
+          {/* Top Back Button */}
+          <div className="flex items-center justify-between">
+            <button
+              type="button"
+              onClick={handleQueueBack}
+              aria-label={copy.queue.backAria}
+              className="relative shrink-0 w-[46px] h-[46px] flex items-center justify-center rounded-full shadow-md hover:scale-105 transition-transform cursor-pointer"
+            >
+              <img
+                src="/assets/visitor/back-circle.svg"
+                alt=""
+                className="absolute inset-0 w-full h-full"
+              />
+              <img
+                src="/assets/visitor/back-arrow.svg"
+                alt=""
+                className="relative w-[14px] h-[21px] -ml-0.5"
+              />
+            </button>
+
+            {tkt.attractionId === "adventure-ropes" &&
+              selectedRopesSubActivity && (
+                <span className="bg-white/20 backdrop-blur-xs text-white text-[12px] font-bold px-3.5 py-1 rounded-full">
+                  {selectedRopesSubActivity.name}
+                </span>
+              )}
+          </div>
+
+          {/* Operational / Expiry / Weather Warning */}
+          {!isInQueue && !isUsed && isJoinBlocked && (
+            <div
+              role="alert"
+              className={`mt-4 rounded-[18px] px-4 py-3 text-[12.5px] font-semibold shadow-sm ${
+                tkt.isExpired || opStatus === "TUTUP" || isRainBlocked
+                  ? "bg-[#FCE8E6] text-[#B42318]"
+                  : "bg-[#FEF3C7] text-[#92400E]"
+              }`}
+            >
+              {tkt.isExpired
+                ? copy.queue.expiredWarning
+                : isRainBlocked
+                  ? copy.queue.rainWarning
+                  : opStatus === "TUTUP"
+                    ? copy.queue.closedWarning(attr.name)
+                    : copy.queue.pausedWarning(attr.name)}
+            </div>
+          )}
+
+          {/* Compact 3-Node Curved Queue Indicator (B2N08, B2N09, YOU) */}
+          {isInQueue && (
+            <div className="mt-4 mb-5 px-2 max-w-[340px] mx-auto">
+              <div
+                className={`grid items-end gap-2 ${
+                  threeNodes.length === 1
+                    ? "grid-cols-1"
+                    : threeNodes.length === 2
+                      ? "grid-cols-2"
+                      : "grid-cols-3"
+                }`}
+              >
+                {threeNodes.map((node, index) => {
+                  const isYou = node === "YOU";
+                  return (
+                    <div
+                      key={`${node}-pill-${index}`}
+                      className="justify-self-center"
+                    >
+                      <div
+                        className={`rounded-2xl shadow-md font-extrabold whitespace-nowrap ${
+                          isYou
+                            ? "bg-[#F2C94C] text-[#263B29] text-[13.5px] px-4 py-2 ring-4 ring-white/30"
+                            : "bg-white/95 text-[#263B29] text-[12px] px-3.5 py-1.5"
+                        }`}
+                      >
+                        {isYou ? copy.queue.youNode : node}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              <div
+                className={`relative mt-2.5 grid items-center h-5 ${
+                  threeNodes.length === 1
+                    ? "grid-cols-1"
+                    : threeNodes.length === 2
+                      ? "grid-cols-2"
+                      : "grid-cols-3"
+                }`}
+              >
+                {threeNodes.length > 1 && (
+                  <div
+                    aria-hidden="true"
+                    className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-0 flex items-center ${
+                      threeNodes.length === 2
+                        ? "left-[25%] right-[25%]"
+                        : "left-[16.6667%] right-[16.6667%]"
+                    }`}
+                  >
+                    <svg className="w-full h-2" preserveAspectRatio="none">
+                      <line
+                        x1="0"
+                        y1="4"
+                        x2="100%"
+                        y2="4"
+                        stroke="rgba(255,255,255,0.82)"
+                        strokeWidth="2.5"
+                        strokeDasharray="5 5"
+                        strokeLinecap="round"
+                      />
+                    </svg>
+                  </div>
+                )}
+
+                {threeNodes.map((node, index) => {
+                  const isYou = node === "YOU";
+                  return (
+                    <span
+                      key={`${node}-dot-${index}`}
+                      className={`relative z-10 justify-self-center rounded-full shadow-xs ${
+                        isYou
+                          ? "w-3.5 h-3.5 bg-[#F2C94C] ring-4 ring-[#F2C94C]/35"
+                          : "w-3 h-3 bg-white"
+                      }`}
+                    />
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* Perforated Green Ticket Card (Figma 62:15900 / 288:4254) */}
+          <div className="w-full max-w-[366px] mx-auto mt-4">
+            {isInQueue && (
+              <div className="bg-[#A8C943] rounded-t-[28px] pt-2.5 pb-6 text-center text-[#263B29] font-bold text-[13.5px] flex items-center justify-center gap-3 shadow-md">
+                <span>
+                  {attr.waitMinutes} {copy.detail.minWait}
+                </span>
+                <span className="h-3.5 w-[1.5px] bg-[#263B29]/60" />
+                <span>
+                  {attr.inQueueCount} {copy.detail.inQueue}
+                </span>
+              </div>
+            )}
+
+            <div
+              className={`relative ${
+                isInQueue ? "-mt-3.5" : ""
+              } drop-shadow-[0_14px_24px_rgba(0,0,0,0.28)]`}
+            >
+              <div className="bg-[#4D8B45]/95 backdrop-blur-sm text-white rounded-t-[28px] px-7 pt-6 pb-4">
+                {!isInQueue ? (
+                  <div>
+                    <div className="h-[46px] flex items-center justify-start mb-3">
+                      <img
+                        src={attr.ticketIllustration}
+                        alt=""
+                        className="h-full w-auto object-contain"
+                      />
+                    </div>
+
+                    <h1 className="font-extrabold text-[26px] text-white uppercase tracking-wide leading-tight">
+                      {displayRideName}
+                    </h1>
+
+                    <p className="font-medium text-[15px] text-white mt-3">
+                      {copy.queue.includes}
+                    </p>
+                    <ul className="mt-1.5 list-disc list-inside text-[13.5px] text-white/90 space-y-1">
+                      {tkt.includes.map((inc, i) => (
+                        <li key={i}>{inc}</li>
+                      ))}
+                    </ul>
+
+                    <div className="mt-5">
+                      <p className="font-bold text-[20px] text-white leading-tight">
+                        {authMode === "guest"
+                          ? copy.profile.guestName
+                          : tkt.holderName}
+                      </p>
+                      <div className="mt-1.5 grid grid-cols-2 gap-2 items-start italic text-[13.5px] text-white/95">
+                        <span>{tkt.membersLabel}</span>
+                        <div className="leading-snug">
+                          <p>{tkt.validDateLine1}</p>
+                          <p>{tkt.validDateLine2}</p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <p className="mt-5 text-center text-[#F2C94C] text-[13px] font-medium">
+                      {copy.queue.redeemBeforeBoarding}
+                    </p>
+                  </div>
+                ) : (
+                  <div>
+                    <div className="text-center pt-1">
+                      <p className="font-semibold text-[21px] text-white">
+                        {copy.queue.yourPosition}
+                      </p>
+                      <p className="font-extrabold text-[44px] text-[#F2C94C] leading-tight mt-1">
+                        {displayPosition}
+                      </p>
+                    </div>
+
+                    <div className="mt-4 text-left">
+                      <p className="font-semibold text-[15px] text-white">
+                        {copy.queue.estimatedBoarding}
+                      </p>
+                      <p className="font-extrabold text-[28px] text-[#F2C94C] leading-tight mt-0.5">
+                        {tkt.estimatedBoardingTime}
+                      </p>
+                      <p className="text-[12.5px] text-white/85 mt-1">
+                        {copy.queue.arriveEarly}
+                      </p>
+                    </div>
+
+                    <div className="mt-5 text-left">
+                      <p className="font-bold text-[20px] text-white leading-tight">
+                        {authMode === "guest"
+                          ? copy.profile.guestName
+                          : tkt.holderName}
+                      </p>
+                      <div className="mt-1.5 flex items-center justify-between gap-2 italic text-[13.5px] text-white/95">
+                        <span>{tkt.membersLabel}</span>
+                        <span>{copy.queue.joinedAt(tkt.joinedQueueAt)}</span>
+                      </div>
+                    </div>
+
+                    <p className="mt-5 text-center text-[#F2C94C] text-[13px] font-medium">
+                      {copy.queue.redeemBeforeBoarding}
+                    </p>
+                  </div>
+                )}
+              </div>
+
+              {/* Perforation Row with True Transparent Semicircular Side Cutouts (no text inside masked strip) */}
+              <div
+                aria-hidden="true"
+                className="relative h-6 bg-[#4D8B45]/95 backdrop-blur-sm flex items-center px-5"
+                style={{
+                  WebkitMaskImage:
+                    "radial-gradient(circle at 0 50%, transparent 12px, black 12.5px), radial-gradient(circle at 100% 50%, transparent 12px, black 12.5px)",
+                  maskImage:
+                    "radial-gradient(circle at 0 50%, transparent 12px, black 12.5px), radial-gradient(circle at 100% 50%, transparent 12px, black 12.5px)",
+                  WebkitMaskComposite: "source-in",
+                  maskComposite: "intersect",
+                }}
+              >
+                <div className="w-full border-t-2 border-dashed border-white/85" />
+              </div>
+
+              {/* Lower Action Section */}
+              <div className="bg-[#4D8B45]/95 backdrop-blur-sm text-white rounded-b-[28px] px-7 pt-4 pb-7 flex flex-col items-center">
+                {isUsed ? (
+                  <div className="w-full max-w-[260px] h-[64px] bg-white text-[#4D8B45] font-extrabold text-[24px] rounded-[22px] shadow-sm flex items-center justify-center">
+                    {copy.queue.confirmedBadge}
+                  </div>
+                ) : !isInQueue ? (
+                  <button
+                    type="button"
+                    disabled={isJoinBlocked}
+                    onClick={() => handleRequestJoinQueue(tkt.id)}
+                    className={`w-full max-w-[260px] h-[66px] font-extrabold text-[22px] rounded-[22px] shadow-sm transition-all ${
+                      isJoinBlocked
+                        ? "bg-[#E4E7E2] text-[#6B665C] cursor-not-allowed opacity-85"
+                        : "bg-[#F2C94C] hover:bg-[#e5ba38] active:scale-[0.98] text-[#263B29] cursor-pointer"
+                    }`}
+                  >
+                    {tkt.isExpired
+                      ? copy.queue.ticketExpired
+                      : isRainBlocked
+                        ? copy.queue.rideRaining
+                        : opStatus === "TUTUP"
+                          ? copy.queue.rideClosed
+                          : opStatus === "JEDA"
+                            ? copy.queue.ridePaused
+                            : copy.queue.joinQueue}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => setShowUseTicketModal(true)}
+                    className="w-full max-w-[260px] h-[66px] bg-[#F2C94C] hover:bg-[#e5ba38] active:scale-[0.98] text-[#263B29] font-extrabold text-[26px] rounded-[22px] shadow-sm transition-all cursor-pointer"
+                  >
+                    {copy.queue.confirmTicket}
+                  </button>
+                )}
+
+                <span className="mt-2.5 text-[11px] text-[#E8EFD9]/85 font-medium">
+                  {copy.queue.receiptId}: {tkt.receiptId}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    );
+  };
+
+  // ============================================================================
+  // 4. MY TICKETS & MY HISTORY SCREEN (Figma 392:103086 & 424:528 — Stacked Cards)
+  // ============================================================================
+  const renderTicketsAndHistoryScreen = () => {
+    const isMyTickets = ticketsTab === "my-tickets";
+
+    return (
+      <div className="w-full px-5 lg:px-8 pt-6 pb-28 max-w-xl mx-auto bg-white">
+        {/* Top Segmented Pill Toggle */}
+        <div className="mx-auto w-full max-w-[270px] h-[48px] bg-[#E8EBE5] rounded-full p-1 flex items-center">
+          <button
+            type="button"
+            onClick={() => setTicketsTab("my-tickets")}
+            className={`flex-1 h-full rounded-full font-semibold text-[14.5px] transition-all cursor-pointer ${
+              isMyTickets
+                ? "bg-[#4D8B45] text-white shadow-xs"
+                : "text-[#263B29]"
+            }`}
+          >
+            {copy.tickets.myTicketsTab}
+          </button>
+          <button
+            type="button"
+            onClick={() => setTicketsTab("my-history")}
+            className={`flex-1 h-full rounded-full font-semibold text-[14.5px] transition-all cursor-pointer ${
+              !isMyTickets
+                ? "bg-[#4D8B45] text-white shadow-xs"
+                : "text-[#263B29]"
+            }`}
+          >
+            {copy.tickets.myHistoryTab}
+          </button>
+        </div>
+
+        {/* Stacked Uppercase Header + Scan CTA */}
+        <div className="mt-6 flex items-end justify-between gap-3">
+          <h1 className="font-extrabold text-[34px] leading-[1.06] text-[#111111] uppercase tracking-tight">
+            {copy.tickets.headingLine1}
+            <br />
+            {isMyTickets
+              ? copy.tickets.headingTickets
+              : copy.tickets.headingHistory}
+          </h1>
+
+          <button
+            type="button"
+            onClick={() => openScannerModal("qr-claim")}
+            className="bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-[12px] px-4 py-2.5 rounded-full shadow-xs flex items-center gap-1.5 cursor-pointer"
+          >
+            <span>📷 {copy.tickets.scanQr}</span>
+          </button>
+        </div>
+
+        {isMyTickets ? (
+          <div className="mt-6 space-y-3.5">
+            {tickets.length === 0 ? (
+              <div className="bg-[#F6F9F2] border border-[#E2EAD9] rounded-[26px] p-8 text-center">
+                <p className="font-bold text-[17px] text-[#263B29]">
+                  {copy.tickets.emptyActiveTitle}
+                </p>
+                <p className="text-[13px] text-[#6B665C] mt-1">
+                  {copy.tickets.emptyActiveDesc}
+                </p>
+              </div>
+            ) : (
+              tickets.map((tkt) => (
+                <div
+                  key={tkt.id}
+                  style={{ backgroundColor: tkt.myTicketsBg }}
+                  className="relative rounded-[28px] px-6 py-5 flex items-center justify-between gap-3 border border-white/80 shadow-[0_4px_14px_rgba(38,59,41,0.06)]"
+                >
+                  <div className="flex-1 min-w-0">
+                    <h2 className="font-extrabold text-[21px] text-[#263B29] leading-tight truncate">
+                      {tkt.attractionName}
+                    </h2>
+
+                    <div className="mt-2 flex items-center gap-1.5 text-[13.5px] text-[#5E635B] font-medium">
+                      <img
+                        src="/assets/visitor/icon-fa-ticket.svg"
+                        alt=""
+                        aria-hidden="true"
+                        className="w-[18px] h-[18px] shrink-0"
+                      />
+                      <span className="truncate">
+                        {tkt.guestSummaryMyTickets}
+                      </span>
+                    </div>
+
+                    <div className="mt-1.5 flex items-center gap-2 flex-wrap text-[11px] font-bold text-[#4D8B45]">
+                      <span>#{tkt.receiptId}</span>
+                      {tkt.queueStatus === "in_queue" && (
+                        <span className="bg-[#F2C94C] text-[#263B29] px-2 py-0.5 rounded-full">
+                          {tkt.queuePosition}
+                        </span>
+                      )}
+                      {tkt.isExpired && (
+                        <span className="bg-[#FCE8E6] text-[#B42318] px-2 py-0.5 rounded-full">
+                          {copy.statuses.expired}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={() => openTicketQueueView(tkt.id)}
+                    className="bg-[#4D8B45] hover:bg-[#3d7236] text-white font-semibold text-[13.5px] px-5 py-2.5 rounded-full shadow-xs transition-colors cursor-pointer shrink-0"
+                  >
+                    {copy.tickets.viewTicket}
+                  </button>
+                </div>
+              ))
+            )}
+          </div>
+        ) : (
+          <div className="mt-6 space-y-3.5">
+            {historyTickets.length === 0 ? (
+              <div className="bg-[#F6F9F2] border border-[#E2EAD9] rounded-[26px] p-8 text-center">
+                <p className="font-bold text-[17px] text-[#263B29]">
+                  {copy.tickets.emptyHistoryTitle}
+                </p>
+                <p className="text-[13px] text-[#6B665C] mt-1">
+                  {copy.tickets.emptyHistoryDesc}
+                </p>
+              </div>
+            ) : (
+              historyTickets.map((hTkt) => (
+                <div
+                  key={hTkt.id}
+                  className="relative bg-white border-2 border-[#E8EFD9] rounded-[28px] px-6 py-5 flex items-start justify-between gap-3 shadow-[0_4px_14px_rgba(38,59,41,0.05)]"
+                >
+                  <div className="flex-1 min-w-0">
+                    <h2 className="font-extrabold text-[19px] text-[#263B29] leading-tight truncate">
+                      {hTkt.attractionName}
+                    </h2>
+
+                    <div className="mt-2 flex items-center gap-1.5 text-[13px] text-[#6B665C]">
+                      <img
+                        src="/assets/visitor/icon-fa-ticket.svg"
+                        alt=""
+                        aria-hidden="true"
+                        className="w-[18px] h-[18px] shrink-0"
+                      />
+                      <span className="truncate">
+                        {hTkt.guestSummaryMyTickets}
+                      </span>
+                    </div>
+
+                    <div className="mt-1.5 flex items-center gap-1.5 text-[13px] text-[#6B665C]">
+                      <img
+                        src="/assets/visitor/icon-calendar-days.svg"
+                        alt=""
+                        className="w-[15px] h-[16px] shrink-0"
+                      />
+                      <span>{hTkt.usedDateText || "25 Oct 2026"}</span>
+                    </div>
+                  </div>
+
+                  <span className="bg-[#E8EFD9] text-[#4D8B45] font-semibold text-[12.5px] px-3.5 py-1.5 rounded-full inline-flex items-center gap-1 shrink-0">
+                    <img
+                      src="/assets/visitor/icon-check.svg"
+                      alt=""
+                      className="w-3.5 h-3.5"
+                    />
+                    <span>{copy.tickets.usedBadge}</span>
+                  </span>
+                </div>
+              ))
+            )}
+          </div>
+        )}
+      </div>
+    );
+  };
+
+  // ============================================================================
+  // 5. PROFILE, ACCOUNT DATA, & EDIT PROFILE SCREENS (Figma 398:1099, 420:569, 420:623)
+  // ============================================================================
+  const renderProfileScreen = () => {
+    const isProfileMain = profileSubView === "main";
+
+    return (
+      <div className="w-full pb-28 max-w-md mx-auto bg-[#FFF9EC] min-h-dvh md:min-h-[calc(100dvh-4rem)] lg:rounded-[28px] lg:overflow-hidden">
+        {/* Main Profile Hero & Curved Arch (#FFF9EC per Figma profile-curve.svg 398:1117) */}
+        {isProfileMain && (
+          <>
+            <div className="relative w-full h-[230px] overflow-hidden">
+              <img
+                src="/assets/visitor/profile-hero.png"
+                alt="Scientia Square Park Profile"
+                width={450}
+                height={230}
+                className="w-full h-full object-cover"
+              />
+              <div className="absolute inset-0 bg-gradient-to-b from-black/25 via-transparent to-black/10" />
+
+              <button
+                type="button"
+                onClick={() => setActiveScreen("home")}
+                aria-label={copy.profile.back}
+                className="absolute top-5 left-5 w-[46px] h-[46px] flex items-center justify-center rounded-full shadow-md hover:scale-105 transition-transform cursor-pointer z-20"
+              >
+                <img
+                  src="/assets/visitor/back-circle.svg"
+                  alt=""
+                  className="absolute inset-0 w-full h-full"
+                />
+                <img
+                  src="/assets/visitor/back-arrow.svg"
+                  alt=""
+                  className="relative w-[14px] h-[21px] -ml-0.5"
+                />
+              </button>
+
+              <h1 className="absolute top-6 left-0 right-0 text-center font-bold text-[26px] text-white drop-shadow-md z-10">
+                {copy.profile.title}
+              </h1>
+
+              <div className="absolute -bottom-9 left-[-15%] right-[-15%] h-20 bg-[#FFF9EC] rounded-t-[50%] z-10" />
+            </div>
+
+            {/* Avatar & Identity Header (Guest never shows Guest ID) */}
+            <div className="relative z-20 -mt-20 px-5">
+              <div className="w-[104px] h-[104px] rounded-full p-1.5 bg-white shadow-md mx-auto">
+                <img
+                  src="/assets/visitor/profile-avatar.png"
+                  alt={
+                    authMode === "guest"
+                      ? copy.profile.guestName
+                      : userProfile.username
+                  }
+                  width={104}
+                  height={104}
+                  className="w-full h-full rounded-full object-cover"
+                />
+              </div>
+
+              <div className="text-center mt-2">
+                <h2 className="font-extrabold text-[24px] text-[#111111]">
+                  {authMode === "guest"
+                    ? copy.profile.guestName
+                    : userProfile.username}
+                </h2>
+                <p className="text-[13px] text-[#6B665C] mt-0.5">
+                  {authMode === "guest"
+                    ? copy.profile.guestSubtitle
+                    : userProfile.email}
+                </p>
+
+                <div className="mt-3">
+                  <span className="inline-block bg-[#EDF6E9] text-[#263B29] font-semibold text-[12px] px-8 py-1.5 rounded-full">
+                    {authMode === "guest"
+                      ? copy.profile.guestPill
+                      : copy.profile.accountPill}
+                  </span>
+                </div>
+              </div>
+            </div>
+          </>
+        )}
+
+        <div className={isProfileMain ? "px-5 mt-6" : "px-5 pt-6"}>
+          {isProfileMain && (
+            <div className="space-y-3.5">
+              {/* Menu 1: Account Data OR 1-Tap Sign in with Google Upgrade */}
+              {authMode === "google" ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditProfileDraft(userProfile);
+                    setEditFieldErrors({});
+                    setProfileSubView("account-data");
+                  }}
+                  className="w-full bg-white hover:bg-[#F5FAF2] border border-[#D8E7D2] rounded-[22px] p-4 flex items-center justify-between transition-colors cursor-pointer text-left shadow-2xs"
+                >
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-[44px] h-[44px] rounded-[14px] bg-[#EDF6E9] flex items-center justify-center shrink-0">
+                      <img
+                        src="/assets/visitor/icon-account-data.svg"
+                        alt=""
+                        className="w-[21px] h-[21px]"
+                      />
+                    </div>
+                    <div>
+                      <p className="font-bold text-[15px] text-[#263B29]">
+                        {copy.profile.accountDataTitle}
+                      </p>
+                      <p className="text-[12px] text-[#6B665C]">
+                        {copy.profile.accountDataSub}
+                      </p>
+                    </div>
+                  </div>
+                  <img
+                    src="/assets/visitor/icon-chevron-green.svg"
+                    alt=""
+                    className="w-[18px] h-[18px]"
+                  />
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleProfileGoogleUpgrade}
+                  className="w-full bg-white hover:bg-[#F5FAF2] border border-[#D8E7D2] rounded-[22px] p-4 flex items-center justify-between transition-colors cursor-pointer text-left shadow-2xs"
+                >
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-[44px] h-[44px] rounded-[14px] bg-[#EDF6E9] flex items-center justify-center shrink-0">
+                      <svg className="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          fill="#4285F4"
+                          d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.13-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+                        />
+                        <path
+                          fill="#EA4335"
+                          d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+                        />
+                      </svg>
+                    </div>
+                    <div>
+                      <p className="font-bold text-[15px] text-[#263B29]">
+                        {copy.profile.googleUpgradeTitle}
+                      </p>
+                      <p className="text-[12px] text-[#6B665C]">
+                        {copy.profile.googleUpgradeSub}
+                      </p>
+                    </div>
+                  </div>
+                  <img
+                    src="/assets/visitor/icon-chevron-green.svg"
+                    alt=""
+                    className="w-[18px] h-[18px]"
+                  />
+                </button>
+              )}
+
+              {/* Menu 2: Ticket History (Figma 633:7703 akar-icons:history) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setTicketsTab("my-history");
+                  setActiveScreen("tickets");
+                }}
+                className="w-full bg-white hover:bg-[#F5FAF2] border border-[#D8E7D2] rounded-[22px] p-4 flex items-center justify-between transition-colors cursor-pointer text-left shadow-2xs"
+              >
+                <div className="flex items-center gap-3.5">
+                  <div className="w-[44px] h-[44px] rounded-[14px] bg-[#EDF6E9] flex items-center justify-center shrink-0 text-[#4D8B45]">
+                    <img
+                      src="/assets/visitor/icon-history.svg"
+                      alt=""
+                      aria-hidden="true"
+                      width={24}
+                      height={24}
+                      className="w-6 h-6"
+                    />
+                  </div>
+                  <div>
+                    <p className="font-bold text-[15px] text-[#263B29]">
+                      {copy.profile.historyTitle}
+                    </p>
+                    <p className="text-[12px] text-[#6B665C]">
+                      {copy.profile.historySub} ({historyTickets.length})
+                    </p>
+                  </div>
+                </div>
+                <img
+                  src="/assets/visitor/icon-chevron-green.svg"
+                  alt=""
+                  className="w-[18px] h-[18px]"
+                />
+              </button>
+
+              {/* Menu 3: Logout / Exit Guest Session */}
+              <button
+                type="button"
+                onClick={() => setShowLogoutModal(true)}
+                className="w-full bg-white hover:bg-[#FFF5F5] border border-[#E8EFD9] rounded-[22px] p-4 flex items-center justify-between transition-colors cursor-pointer text-left shadow-2xs"
+              >
+                <div className="flex items-center gap-3.5">
+                  <div className="w-[44px] h-[44px] rounded-[14px] bg-[#FDECE9] flex items-center justify-center shrink-0">
+                    <img
+                      src="/assets/visitor/icon-logout.svg"
+                      alt=""
+                      className="w-[21px] h-[21px]"
+                    />
+                  </div>
+                  <div>
+                    <p className="font-bold text-[15px] text-[#C94B3C]">
+                      {authMode === "guest"
+                        ? copy.profile.logoutGuestTitle
+                        : copy.profile.logoutTitle}
+                    </p>
+                    <p className="text-[12px] text-[#6B665C]">
+                      {authMode === "guest"
+                        ? copy.profile.logoutGuestSub
+                        : copy.profile.logoutSub}
+                    </p>
+                  </div>
+                </div>
+                <img
+                  src="/assets/visitor/icon-chevron-red.svg"
+                  alt=""
+                  className="w-[18px] h-[18px]"
+                />
+              </button>
+
+              {/* Language Switcher Row */}
+              <div className="bg-[#F7FAF4] border border-[#E2EAD9] rounded-[22px] p-4 flex items-center justify-between gap-3">
+                <div>
+                  <p className="font-bold text-[14px] text-[#263B29]">
+                    {copy.profile.languageTitle}
+                  </p>
+                  <p className="text-[11.5px] text-[#6B665C]">
+                    {copy.profile.languageSub}
+                  </p>
+                </div>
+                <VisitorLangToggle
+                  lang={lang}
+                  onChange={handleLanguageChange}
+                />
+              </div>
+
+              {/* Staff Portal Quick Link */}
+              <Link
+                href="/worker"
+                className="w-full bg-[#EDF6E8]/70 hover:bg-[#EDF6E8] border border-[#A8C943]/60 rounded-[22px] p-4 flex items-center justify-between transition-colors text-left shadow-2xs"
+              >
+                <div className="flex items-center gap-3.5">
+                  <div className="w-[44px] h-[44px] rounded-[14px] bg-[#4D8B45] text-white flex items-center justify-center shrink-0 text-[18px]">
+                    🎟️
+                  </div>
+                  <div>
+                    <p className="font-bold text-[15px] text-[#263B29]">
+                      {copy.profile.workerPortalTitle}
+                    </p>
+                    <p className="text-[12px] text-[#6B665C]">
+                      {copy.profile.workerPortalSub}
+                    </p>
+                  </div>
+                </div>
+                <img
+                  src="/assets/visitor/icon-chevron-green.svg"
+                  alt=""
+                  className="w-[18px] h-[18px]"
+                />
+              </Link>
+            </div>
+          )}
+
+          {/* Account Data Standalone Screen (Figma 420:569) */}
+          {profileSubView === "account-data" && (
+            <div className="space-y-4">
+              {/* Standalone Header (420:570..420:575) */}
+              <div className="flex items-center gap-3.5">
+                <button
+                  type="button"
+                  onClick={() => setProfileSubView("main")}
+                  aria-label={copy.profile.back}
+                  className="relative w-[46px] h-[46px] flex items-center justify-center rounded-full shadow-md hover:scale-105 transition-transform cursor-pointer shrink-0"
+                >
+                  <img
+                    src="/assets/visitor/back-circle.svg"
+                    alt=""
+                    className="absolute inset-0 w-full h-full"
+                  />
+                  <img
+                    src="/assets/visitor/back-arrow.svg"
+                    alt=""
+                    className="relative w-[14px] h-[21px] -ml-0.5"
+                  />
+                </button>
+                <div className="min-w-0">
+                  <h1 className="font-extrabold text-[22px] text-[#263B29] leading-tight">
+                    {copy.profile.accountDataTitle}
+                  </h1>
+                  <p className="text-[12.5px] text-[#6B665C] mt-0.5">
+                    {copy.profile.accountDataSub}
+                  </p>
+                </div>
+              </div>
+
+              {/* Horizontal Identitas Pengunjung Card (Figma 420:576) */}
+              <div className="bg-white rounded-[24px] p-4 border border-[#E8EFD9] shadow-2xs flex items-center gap-4">
+                <img
+                  src="/assets/visitor/profile-avatar.png"
+                  alt={userProfile.username}
+                  width={92}
+                  height={92}
+                  className="w-[84px] h-[84px] rounded-full object-cover border-2 border-[#EDF6E9] shrink-0"
+                />
+                <div className="min-w-0 flex-1">
+                  <h2 className="font-extrabold text-[19px] text-[#263B29] truncate">
+                    {userProfile.username}
+                  </h2>
+                  <p className="text-[12.5px] text-[#6B665C] truncate mt-0.5">
+                    {userProfile.email}
+                  </p>
+                  <span className="inline-block mt-2 bg-[#EDF6E9] text-[#263B29] font-semibold text-[11.5px] px-4 py-1 rounded-full">
+                    {copy.profile.accountPill}
+                  </span>
+                </div>
+              </div>
+
+              {/* Section Heading + Data Card (Figma 420:592 & 420:593) */}
+              <div>
+                <h2 className="font-bold text-[15px] text-[#263B29] mb-2 px-1">
+                  {copy.profile.personalInfoHeading}
+                </h2>
+                <div className="bg-white rounded-[24px] px-5 py-2 border border-[#D8E7D2] shadow-2xs divide-y divide-[#E8EFD9] text-[14px]">
+                  <div className="py-3">
+                    <p className="text-[11px] font-bold uppercase text-[#6B665C]">
+                      {copy.profile.usernameLabel}
+                    </p>
+                    <p className="font-bold text-[#263B29] mt-0.5">
+                      {userProfile.username}
+                    </p>
+                  </div>
+                  <div className="py-3">
+                    <p className="text-[11px] font-bold uppercase text-[#6B665C]">
+                      {copy.profile.emailLabel}
+                    </p>
+                    <p className="font-bold text-[#263B29] mt-0.5">
+                      {userProfile.email}
+                    </p>
+                  </div>
+                  <div className="py-3">
+                    <p className="text-[11px] font-bold uppercase text-[#6B665C]">
+                      {copy.profile.phoneLabel}
+                    </p>
+                    <p className="font-bold text-[#263B29] mt-0.5">
+                      {userProfile.phone || "—"}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Full-Width Edit Account Data Button with 22x22 SVG Edit Icon (Figma 420:602 & 420:603) */}
+              <button
+                type="button"
+                onClick={() => {
+                  setEditProfileDraft(userProfile);
+                  setEditFieldErrors({});
+                  setProfileSubView("edit-profile");
+                }}
+                className="w-full min-h-[51px] bg-[#4D8B45] hover:bg-[#3e7437] text-white font-bold text-[15px] rounded-full shadow-xs flex items-center justify-center gap-2.5 transition-colors cursor-pointer"
+              >
+                <img
+                  src="/assets/visitor/icon-edit.svg"
+                  alt=""
+                  aria-hidden="true"
+                  width={22}
+                  height={22}
+                  className="w-[22px] h-[22px] shrink-0"
+                />
+                <span>{copy.profile.editAccountData}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  setPasswordError(null);
+                  setProfileSubView("change-password");
+                }}
+                className="w-full min-h-[48px] bg-[#E8EFD9] hover:bg-[#dae6c4] text-[#263B29] font-bold text-[14.5px] rounded-full transition-colors cursor-pointer"
+              >
+                {copy.profile.changePassword}
+              </button>
+
+              {/* Full-Width Logout Button (Figma 420:612 & 420:613) */}
+              <button
+                type="button"
+                onClick={() => setShowLogoutModal(true)}
+                className="w-full min-h-[54px] bg-[#FFF5F5] hover:bg-[#fde9e9] border border-[#F5C6C0] text-[#C94B3C] font-bold text-[15px] rounded-full flex items-center justify-center gap-2 transition-colors cursor-pointer"
+              >
+                <img
+                  src="/assets/visitor/icon-logout.svg"
+                  alt=""
+                  aria-hidden="true"
+                  className="w-5 h-5 shrink-0"
+                />
+                <span>{copy.profile.logoutTitle}</span>
+              </button>
+
+              <p className="text-center text-[11.5px] text-[#6B665C] pt-1">
+                {copy.profile.securityNote}
+              </p>
+            </div>
+          )}
+
+          {/* Edit Account Data Standalone Screen (Figma 420:623) */}
+          {profileSubView === "edit-profile" && (
+            <form
+              noValidate
+              aria-labelledby="edit-profile-heading"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                const usernameErr = validateUsername(editProfileDraft.username);
+                const emailErr = validateEmail(editProfileDraft.email);
+                if (usernameErr || emailErr) {
+                  setEditFieldErrors({
+                    username: usernameErr,
+                    email: emailErr,
+                  });
+                  if (usernameErr) {
+                    editUsernameRef.current?.focus();
+                  } else if (emailErr) {
+                    editEmailRef.current?.focus();
+                  }
+                  return;
+                }
+                try {
+                  const res = await fetch("/api/db/accounts", {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      accountId: currentAccountId,
+                      username: editProfileDraft.username,
+                      fullName: editProfileDraft.fullName,
+                      email: editProfileDraft.email,
+                      phone: editProfileDraft.phone,
+                    }),
+                  });
+                  const data = await res.json();
+                  if (!res.ok) {
+                    triggerToast(data.error || copy.errors.profileUpdateFailed);
+                    return;
+                  }
+                  applyAccountPayload(data);
+                  setShowProfileSavedModal(true);
+                } catch {
+                  setUserProfile(editProfileDraft);
+                  setShowProfileSavedModal(true);
+                }
+              }}
+              className="space-y-4"
+            >
+              {/* Standalone Header (Figma 420:624..420:631) */}
+              <div className="flex items-center gap-3.5">
+                <button
+                  type="button"
+                  onClick={() => setProfileSubView("account-data")}
+                  aria-label={copy.profile.back}
+                  className="relative w-[46px] h-[46px] flex items-center justify-center rounded-full shadow-md hover:scale-105 transition-transform cursor-pointer shrink-0"
+                >
+                  <img
+                    src="/assets/visitor/back-circle.svg"
+                    alt=""
+                    className="absolute inset-0 w-full h-full"
+                  />
+                  <img
+                    src="/assets/visitor/back-arrow.svg"
+                    alt=""
+                    className="relative w-[14px] h-[21px] -ml-0.5"
+                  />
+                </button>
+                <div className="min-w-0">
+                  <h1
+                    id="edit-profile-heading"
+                    className="font-extrabold text-[22px] text-[#263B29] leading-tight"
+                  >
+                    {copy.profile.editAccountData}
+                  </h1>
+                  <p className="text-[12.5px] text-[#6B665C] mt-0.5">
+                    {copy.profile.editAccountSub}
+                  </p>
+                </div>
+              </div>
+
+              {/* Form Card (Figma 420:632) */}
+              <div className="bg-white rounded-[24px] p-5 border border-[#D8E7D2] space-y-4 shadow-2xs">
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="profile-username"
+                    className="text-[12.5px] font-bold text-[#263B29]"
+                  >
+                    {copy.profile.usernameLabel}{" "}
+                    <span aria-hidden="true">*</span>
+                  </label>
+                  <input
+                    ref={editUsernameRef}
+                    id="profile-username"
+                    name="username"
+                    type="text"
+                    autoComplete="username"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    enterKeyHint="next"
+                    required
+                    aria-invalid={Boolean(editFieldErrors.username)}
+                    aria-describedby={
+                      editFieldErrors.username
+                        ? "profile-username-err"
+                        : undefined
+                    }
+                    value={editProfileDraft.username}
+                    onChange={(e) => {
+                      setEditProfileDraft({
+                        ...editProfileDraft,
+                        username: e.target.value,
+                      });
+                      if (editFieldErrors.username) {
+                        setEditFieldErrors((prev) => ({
+                          ...prev,
+                          username: undefined,
+                        }));
+                      }
+                    }}
+                    onBlur={(e) => {
+                      const err = validateUsername(e.target.value);
+                      setEditFieldErrors((prev) => ({ ...prev, username: err }));
+                    }}
+                    className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-[14px] border text-[#263B29] font-semibold text-[16px] bg-[#F8FBF5] ${
+                      editFieldErrors.username
+                        ? "border-[#C94B3C]"
+                        : "border-[#767676]/45"
+                    }`}
+                  />
+                  {editFieldErrors.username && (
+                    <p
+                      id="profile-username-err"
+                      role="alert"
+                      className="text-[12px] font-semibold text-[#C94B3C]"
+                    >
+                      {editFieldErrors.username}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="profile-email"
+                    className="text-[12.5px] font-bold text-[#263B29]"
+                  >
+                    {copy.profile.emailLabel}{" "}
+                    <span aria-hidden="true">*</span>
+                  </label>
+                  <input
+                    ref={editEmailRef}
+                    id="profile-email"
+                    name="email"
+                    type="email"
+                    autoComplete="email"
+                    autoCorrect="off"
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    enterKeyHint="next"
+                    required
+                    aria-invalid={Boolean(editFieldErrors.email)}
+                    aria-describedby={
+                      editFieldErrors.email ? "profile-email-err" : undefined
+                    }
+                    value={editProfileDraft.email}
+                    onChange={(e) => {
+                      setEditProfileDraft({
+                        ...editProfileDraft,
+                        email: e.target.value,
+                      });
+                      if (editFieldErrors.email) {
+                        setEditFieldErrors((prev) => ({
+                          ...prev,
+                          email: undefined,
+                        }));
+                      }
+                    }}
+                    onBlur={(e) => {
+                      const err = validateEmail(e.target.value);
+                      setEditFieldErrors((prev) => ({ ...prev, email: err }));
+                    }}
+                    className={`w-full min-h-[48px] px-3.5 py-2.5 rounded-[14px] border text-[#263B29] font-semibold text-[16px] bg-[#F8FBF5] ${
+                      editFieldErrors.email
+                        ? "border-[#C94B3C]"
+                        : "border-[#767676]/45"
+                    }`}
+                  />
+                  {editFieldErrors.email && (
+                    <p
+                      id="profile-email-err"
+                      role="alert"
+                      className="text-[12px] font-semibold text-[#C94B3C]"
+                    >
+                      {editFieldErrors.email}
+                    </p>
+                  )}
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="profile-phone"
+                    className="text-[12.5px] font-bold text-[#263B29]"
+                  >
+                    {copy.profile.phoneLabel}
+                  </label>
+                  <input
+                    id="profile-phone"
+                    name="phone"
+                    type="tel"
+                    autoComplete="tel"
+                    inputMode="tel"
+                    enterKeyHint="done"
+                    value={editProfileDraft.phone}
+                    onChange={(e) =>
+                      setEditProfileDraft({
+                        ...editProfileDraft,
+                        phone: e.target.value,
+                      })
+                    }
+                    className="w-full min-h-[48px] px-3.5 py-2.5 rounded-[14px] border border-[#767676]/45 bg-[#F8FBF5] text-[#263B29] font-semibold text-[16px]"
+                  />
+                </div>
+
+                {/* Email Notice Box with 20x20 SVG Info Icon (Figma 420:642 & 420:643) */}
+                <div className="rounded-[14px] bg-[#EDF6E9] px-3.5 py-3 flex items-start gap-2.5 text-[12px] text-[#263B29]">
+                  <img
+                    src="/assets/visitor/icon-info.svg"
+                    alt=""
+                    aria-hidden="true"
+                    width={20}
+                    height={20}
+                    className="w-[20px] h-[20px] shrink-0 mt-0.5"
+                  />
+                  <p>{copy.profile.emailNotice}</p>
+                </div>
+              </div>
+
+              {/* Save / Cancel Pill Buttons Below Form Card (Figma 420:647 & 420:651) */}
+              <div className="space-y-2.5 pt-1">
+                <button
+                  type="submit"
+                  className="w-full min-h-[54px] bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-[15.5px] rounded-full shadow-xs cursor-pointer transition-colors"
+                >
+                  {copy.profile.saveChanges}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProfileSubView("account-data")}
+                  className="w-full min-h-[50px] bg-[#E8EFD9] hover:bg-[#dce6c5] text-[#263B29] font-bold text-[15px] rounded-full cursor-pointer transition-colors"
+                >
+                  {copy.profile.cancel}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {/* Change Password Standalone Screen */}
+          {profileSubView === "change-password" && (
+            <form
+              noValidate
+              aria-labelledby="change-password-heading"
+              onSubmit={async (e) => {
+                e.preventDefault();
+                if (passwordForm.newPassword.length < 8) {
+                  setPasswordError(copy.profile.validationPassword);
+                  newPasswordInputRef.current?.focus();
+                  return;
+                }
+                try {
+                  const res = await fetch("/api/db/accounts", {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({
+                      accountId: currentAccountId,
+                      currentPassword: passwordForm.currentPassword,
+                      newPassword: passwordForm.newPassword,
+                    }),
+                  });
+                  const data = await res.json();
+                  if (!res.ok) {
+                    setPasswordError(data.error || copy.errors.passwordUpdateFailed);
+                    return;
+                  }
+                  setPasswordError(null);
+                  setPasswordForm({
+                    currentPassword: "",
+                    newPassword: "",
+                    confirmPassword: "",
+                  });
+                  setShowPasswordSuccessModal(true);
+                } catch {
+                  setPasswordError(copy.errors.passwordDbUpdateFailed);
+                }
+              }}
+              className="space-y-4"
+            >
+              <div className="flex items-center gap-3.5">
+                <button
+                  type="button"
+                  onClick={() => setProfileSubView("account-data")}
+                  aria-label={copy.profile.back}
+                  className="relative w-[46px] h-[46px] flex items-center justify-center rounded-full shadow-md hover:scale-105 transition-transform cursor-pointer shrink-0"
+                >
+                  <img
+                    src="/assets/visitor/back-circle.svg"
+                    alt=""
+                    className="absolute inset-0 w-full h-full"
+                  />
+                  <img
+                    src="/assets/visitor/back-arrow.svg"
+                    alt=""
+                    className="relative w-[14px] h-[21px] -ml-0.5"
+                  />
+                </button>
+                <div className="min-w-0">
+                  <h1
+                    id="change-password-heading"
+                    className="font-extrabold text-[22px] text-[#263B29] leading-tight"
+                  >
+                    {copy.profile.changePassword}
+                  </h1>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-[24px] p-5 border border-[#D8E7D2] space-y-4 shadow-2xs">
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="profile-current-password"
+                    className="text-[12.5px] font-bold text-[#263B29]"
+                  >
+                    {copy.profile.currentPasswordLabel}
+                  </label>
+                  <div className="relative">
+                    <input
+                      id="profile-current-password"
+                      name="current-password"
+                      type={showCurrentPassword ? "text" : "password"}
+                      autoComplete="current-password"
+                      enterKeyHint="next"
+                      placeholder="••••••••"
+                      value={passwordForm.currentPassword}
+                      onChange={(e) => {
+                        setPasswordForm({
+                          ...passwordForm,
+                          currentPassword: e.target.value,
+                        });
+                        if (passwordError) setPasswordError(null);
+                      }}
+                      className="w-full min-h-[48px] pl-3.5 pr-16 py-2.5 rounded-[14px] border border-[#767676]/45 bg-[#F8FBF5] text-[#263B29] text-[16px]"
+                      required
+                    />
+                    <button
+                      type="button"
+                      aria-pressed={showCurrentPassword}
+                      aria-label={
+                        showCurrentPassword
+                          ? copy.profile.hidePassword
+                          : copy.profile.showPassword
+                      }
+                      aria-describedby="profile-current-password-toggle-warning"
+                      onClick={() => setShowCurrentPassword((prev) => !prev)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 px-2 py-1 text-[12px] font-bold text-[#4D8B45] hover:underline cursor-pointer"
+                    >
+                      {showCurrentPassword
+                        ? copy.profile.hidePassword
+                        : copy.profile.showPassword}
+                    </button>
+                    <span
+                      id="profile-current-password-toggle-warning"
+                      className="visually-hidden"
+                    >
+                      {copy.profile.passwordToggleWarning}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-col gap-1">
+                  <label
+                    htmlFor="profile-new-password"
+                    className="text-[12.5px] font-bold text-[#263B29]"
+                  >
+                    {copy.profile.newPasswordLabel}
+                  </label>
+                  <div className="relative">
+                    <input
+                      ref={newPasswordInputRef}
+                      id="profile-new-password"
+                      name="new-password"
+                      type={showNewPassword ? "text" : "password"}
+                      minLength={8}
+                      autoComplete="new-password"
+                      enterKeyHint="done"
+                      placeholder="••••••••"
+                      aria-invalid={Boolean(passwordError)}
+                      aria-describedby={
+                        passwordError ? "profile-password-err" : undefined
+                      }
+                      value={passwordForm.newPassword}
+                      onChange={(e) => {
+                        setPasswordForm({
+                          ...passwordForm,
+                          newPassword: e.target.value,
+                        });
+                        if (passwordError) setPasswordError(null);
+                      }}
+                      onBlur={(e) => {
+                        if (e.target.value && e.target.value.length < 8) {
+                          setPasswordError(copy.profile.validationPassword);
+                        }
+                      }}
+                      className={`w-full min-h-[48px] pl-3.5 pr-16 py-2.5 rounded-[14px] border bg-[#F8FBF5] text-[#263B29] text-[16px] ${
+                        passwordError ? "border-[#C94B3C]" : "border-[#767676]/45"
+                      }`}
+                      required
+                    />
+                    <button
+                      type="button"
+                      aria-pressed={showNewPassword}
+                      aria-label={
+                        showNewPassword
+                          ? copy.profile.hidePassword
+                          : copy.profile.showPassword
+                      }
+                      aria-describedby="profile-new-password-toggle-warning"
+                      onClick={() => setShowNewPassword((prev) => !prev)}
+                      className="absolute right-2.5 top-1/2 -translate-y-1/2 px-2 py-1 text-[12px] font-bold text-[#4D8B45] hover:underline cursor-pointer"
+                    >
+                      {showNewPassword
+                        ? copy.profile.hidePassword
+                        : copy.profile.showPassword}
+                    </button>
+                    <span
+                      id="profile-new-password-toggle-warning"
+                      className="visually-hidden"
+                    >
+                      {copy.profile.passwordToggleWarning}
+                    </span>
+                  </div>
+                  {passwordError && (
+                    <p
+                      id="profile-password-err"
+                      role="alert"
+                      className="text-[12px] font-semibold text-[#C94B3C]"
+                    >
+                      {passwordError}
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="space-y-2.5 pt-1">
+                <button
+                  type="submit"
+                  className="w-full min-h-[52px] bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-[15px] rounded-full cursor-pointer"
+                >
+                  {copy.profile.updatePassword}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setProfileSubView("account-data")}
+                  className="w-full min-h-[48px] bg-[#E8EFD9] hover:bg-[#dce6c5] text-[#263B29] font-bold text-[15px] rounded-full cursor-pointer"
+                >
+                  {copy.profile.cancel}
+                </button>
+              </div>
+            </form>
+          )}
+        </div>
+      </div>
+    );
+  };
+
+  // Floating Bottom Navigation Pill (#4D8B45)
+  const renderBottomNav = () => (
+    <nav
+      aria-label={copy.nav.primaryAria}
+      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[335px] max-w-[92vw] h-[64px] bg-[#4D8B45] rounded-full shadow-[0px_6px_16px_rgba(0,0,0,0.25)] px-8 flex items-center justify-between"
+    >
+      <button
+        type="button"
+        onClick={() => setActiveScreen("home")}
+        className={`flex flex-col items-center justify-center cursor-pointer transition-transform ${
+          bottomNavTab === "home" ? "scale-105" : "opacity-85 hover:opacity-100"
+        }`}
+      >
+        <img
+          src="/assets/visitor/nav-home.svg"
+          alt=""
+          className="w-[30px] h-[30px]"
+        />
+        <span className="text-[11px] font-semibold text-white leading-none mt-0.5">
+          {copy.nav.home}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => setActiveScreen("tickets")}
+        className={`flex flex-col items-center justify-center cursor-pointer transition-transform ${
+          bottomNavTab === "tickets"
+            ? "scale-105"
+            : "opacity-85 hover:opacity-100"
+        }`}
+      >
+        <img
+          src="/assets/visitor/nav-tickets.svg"
+          alt=""
+          className="w-[30px] h-[30px]"
+        />
+        <span className="text-[11px] font-semibold text-white leading-none mt-0.5">
+          {copy.nav.tickets}
+        </span>
+      </button>
+
+      <button
+        type="button"
+        onClick={() => {
+          setProfileSubView("main");
+          setActiveScreen("profile");
+        }}
+        className={`flex flex-col items-center justify-center cursor-pointer transition-transform ${
+          bottomNavTab === "profile"
+            ? "scale-105"
+            : "opacity-85 hover:opacity-100"
+        }`}
+      >
+        <img
+          src="/assets/visitor/nav-profile.svg"
+          alt=""
+          className="w-[30px] h-[30px]"
+        />
+        <span className="text-[11px] font-semibold text-white leading-none mt-0.5">
+          {copy.nav.profile}
+        </span>
+      </button>
+    </nav>
+  );
+
+  const pendingJoinTicket = tickets.find(
+    (t) => t.id === pendingJoinQueueTicketId
+  );
+
+  return (
+    <div className="min-h-screen flex flex-col bg-white text-[#263B29]">
+      {/* Desktop / Tablet Top Bar (shown when inside Visitor portal) */}
+      {showFloatingNav && (
+        <header className="hidden md:block sticky top-0 z-50 bg-[#263B29] text-white border-b border-white/10 shadow-sm">
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2">
+            <div className="flex items-center gap-3">
+              <button
+                type="button"
+                onClick={() => setActiveScreen("home")}
+                className="flex items-center gap-2.5 text-left cursor-pointer"
+              >
+                <div className="w-9 h-9 rounded-xl bg-[#4D8B45] flex items-center justify-center font-extrabold text-[#F2C94C] text-[15px]">
+                  SQP
+                </div>
+                <div>
+                  <p className="font-bold text-[14px] leading-tight text-white">
+                    Scientia Square Park
+                  </p>
+                  <p className="text-[11px] text-[#A8C943] font-medium">
+                    {holderDisplayName}
+                  </p>
+                </div>
+              </button>
+
+              <div className="hidden lg:flex items-center gap-1 ml-4 bg-white/5 p-1 rounded-full">
+                <button
+                  type="button"
+                  onClick={() => setActiveScreen("home")}
+                  className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-colors cursor-pointer ${
+                    activeScreen === "home"
+                      ? "bg-[#4D8B45] text-white"
+                      : "text-[#E8EFD9] hover:bg-white/10"
+                  }`}
+                >
+                  {copy.nav.home}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openAttractionDetail(selectedAttractionId)}
+                  className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-colors cursor-pointer ${
+                    activeScreen === "attraction-detail"
+                      ? "bg-[#4D8B45] text-white"
+                      : "text-[#E8EFD9] hover:bg-white/10"
+                  }`}
+                >
+                  {currentAttraction.name}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveScreen("tickets")}
+                  className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-colors cursor-pointer ${
+                    activeScreen === "tickets"
+                      ? "bg-[#4D8B45] text-white"
+                      : "text-[#E8EFD9] hover:bg-white/10"
+                  }`}
+                >
+                  {copy.tickets.myTicketsTab} ({tickets.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setProfileSubView("main");
+                    setActiveScreen("profile");
+                  }}
+                  className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-colors cursor-pointer ${
+                    activeScreen === "profile"
+                      ? "bg-[#4D8B45] text-white"
+                      : "text-[#E8EFD9] hover:bg-white/10"
+                  }`}
+                >
+                  {copy.nav.profile}
+                </button>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2">
+              <VisitorLangToggle
+                lang={lang}
+                onChange={handleLanguageChange}
+              />
+              <Link
+                href="/worker"
+                className="bg-[#A8C943] hover:bg-[#97b838] text-[#183F2A] font-extrabold text-[11.5px] px-3 py-1.5 rounded-full shadow-xs transition-colors flex items-center gap-1"
+              >
+                <span>🎟️ {copy.nav.workerQrPill}</span>
+              </Link>
+              <button
+                type="button"
+                onClick={() => openScannerModal("qr-claim")}
+                className="bg-[#F2C94C] hover:bg-[#e5ba38] text-[#263B29] font-extrabold text-[11.5px] px-3 py-1.5 rounded-full shadow-xs cursor-pointer transition-colors flex items-center gap-1.5"
+              >
+                <span>📷 {copy.home.scanQrButton}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setShowLogoutModal(true)}
+                className="bg-white/10 hover:bg-white/20 text-white font-bold text-[11.5px] px-3 py-1.5 rounded-full cursor-pointer transition-colors"
+              >
+                {isSyncingDb ? "..." : holderDisplayName}
+              </button>
+            </div>
+          </div>
+        </header>
+      )}
+
+      {/* Toast Notification */}
+      <div
+        role="region"
+        aria-label={copy.notifications.regionAria}
+        aria-live="polite"
+        className="fixed bottom-24 left-1/2 -translate-x-1/2 md:bottom-auto md:left-auto md:translate-x-0 md:top-20 md:right-5 z-50 w-[calc(100vw-2rem)] md:w-auto max-w-sm pointer-events-none"
+      >
+        {toastMessage && (
+          <div
+            role="status"
+            className="pointer-events-auto bg-[#263B29] text-white border-2 border-[#A8C943] px-4 py-3 rounded-2xl shadow-lg flex items-center gap-2.5"
+          >
+            <span className="w-2.5 h-2.5 rounded-full bg-[#A8C943] shrink-0" />
+            <p className="text-[13px] font-bold flex-1 min-w-0">
+              {toastMessage}
+            </p>
+            <button
+              type="button"
+              onClick={() => setToastMessage(null)}
+              aria-label={copy.notifications.dismissAria}
+              className="shrink-0 w-6 h-6 rounded-full flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 transition-colors cursor-pointer text-[13px] font-bold"
+            >
+              ✕
+            </button>
+          </div>
+        )}
+      </div>
+
+      {/* Main Content */}
+      <main className="flex-1 w-full">
+        {!sessionChecked ? (
+          <div className="min-h-screen flex flex-col items-center justify-center bg-white gap-4 px-6">
+            <img
+              src="/assets/visitor/sqp-park-logo.png"
+              alt="SQP Park"
+              width={168}
+              height={56}
+              className="h-12 w-auto object-contain"
+            />
+            <div className="w-8 h-8 rounded-full border-3 border-[#E8EFD9] border-t-[#4D8B45] animate-spin" />
+          </div>
+        ) : activeScreen === "login" ? (
+          <VisitorWelcomeScreen
+            copy={copy}
+            lang={lang}
+            onLangChange={handleLanguageChange}
+            googleOAuthEnabled={googleOAuthEnabled}
+            isLoading={isAuthLoading}
+            onOpenGoogleChooser={() => setShowGoogleOAuthChooser(true)}
+            onGoogleIdToken={(idToken) => {
+              void handleGoogleSignInRequest({ idToken });
+            }}
+            onContinueAsGuest={() => {
+              void handleContinueAsGuest();
+            }}
+          />
+        ) : activeScreen === "onboarding" ? (
+          <VisitorHaveTicketScreen
+            copy={copy}
+            lang={lang}
+            onLangChange={handleLanguageChange}
+            onHasTicket={() => {
+              setActiveScreen("home");
+              openScannerModal("qr-claim");
+            }}
+            onExploreFirst={() => setActiveScreen("home")}
+          />
+        ) : activeScreen === "ticket-ready" ? (
+          <VisitorTicketReadyScreen
+            copy={copy}
+            lang={lang}
+            onLangChange={handleLanguageChange}
+            ticket={readyTicket}
+            onViewTicket={() => {
+              if (readyTicket) {
+                openTicketQueueView(readyTicket.id);
+              } else {
+                setActiveScreen("tickets");
+              }
+            }}
+            onBack={() => setActiveScreen("home")}
+          />
+        ) : activeScreen === "ropes-queues" && currentTicket ? (
+          <AdventureRopesQueuesHub
+            copy={copy}
+            isRaining={adventureRopesRainSuspended}
+            onBack={() => setActiveScreen("tickets")}
+            onSelectSubActivity={(activity) => {
+              setSelectedRopesSubActivity(activity);
+              setActiveScreen("ticket-queue");
+              window.scrollTo({ top: 0, behavior: "smooth" });
+            }}
+          />
+        ) : (
+          <div className="w-full md:max-w-6xl md:mx-auto md:px-4 lg:px-6">
+            {activeScreen === "home" && renderHomeScreen()}
+            {activeScreen === "attraction-detail" &&
+              renderAttractionDetailScreen()}
+            {activeScreen === "ticket-queue" && renderTicketQueueScreen()}
+            {activeScreen === "tickets" && renderTicketsAndHistoryScreen()}
+            {activeScreen === "profile" && renderProfileScreen()}
+          </div>
+        )}
       </main>
+
+      {/* Floating Bottom Nav Pill */}
+      {showFloatingNav && renderBottomNav()}
+
+      {/* ====================================================================
+          NATIVE <dialog> MODALS (All use <h1> headings & ModalDialog.tsx)
+      ==================================================================== */}
+
+      {/* 1. "Ready for Wall Climbing?" Claim Modal (Figma 492:6899) */}
+      <ModalDialog
+        open={showClaimWallModal}
+        onClose={() => setShowClaimWallModal(false)}
+        ariaLabelledBy="claim-wall-title"
+        className="bg-white w-full max-w-[356px] rounded-[34px] px-6 py-8 text-center shadow-[0_14px_34px_rgba(0,0,0,0.28)]"
+      >
+        <h1
+          id="claim-wall-title"
+          className="font-extrabold text-[24px] leading-tight text-[#263B29]"
+        >
+          {copy.detail.claimModalTitle}
+        </h1>
+
+        <div className="my-5 mx-auto w-[108px] h-[108px] rounded-full overflow-hidden border-4 border-[#E8EFD9] shadow-sm">
+          <img
+            src="/assets/visitor/avatar-wall-climbing.png"
+            alt="Wall Climbing"
+            fetchPriority="low"
+            width={108}
+            height={108}
+            className="w-full h-full object-cover"
+          />
+        </div>
+
+        <p className="font-bold text-[15px] text-[#263B29] leading-snug">
+          {copy.detail.claimModalQuestion}
+        </p>
+        <p className="text-[12.5px] text-[#6B665C] mt-1.5">
+          {copy.detail.claimModalHint}
+        </p>
+
+        <div className="mt-6 space-y-2.5">
+          <button
+            type="button"
+            autoFocus
+            onClick={() => {
+              void handleConfirmClaimWallClimbing();
+            }}
+            className="w-full min-h-[48px] bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-[15.5px] rounded-full transition-colors cursor-pointer"
+          >
+            {copy.detail.claimModalConfirm}
+          </button>
+          <button
+            type="button"
+            onClick={() => setShowClaimWallModal(false)}
+            className="w-full min-h-[44px] bg-transparent hover:bg-[#F3F6EF] text-[#6B665C] font-bold text-[14.5px] rounded-full transition-colors cursor-pointer"
+          >
+            {copy.detail.claimModalCancel}
+          </button>
+        </div>
+      </ModalDialog>
+
+      {/* 2. "Join the Queue?" Confirmation Modal (Figma 454:6681) */}
+      <ModalDialog
+        open={Boolean(pendingJoinQueueTicketId)}
+        onClose={() => setPendingJoinQueueTicketId(null)}
+        ariaLabelledBy="join-queue-title"
+        className="bg-white w-full max-w-[356px] rounded-[34px] px-6 py-8 text-center shadow-[0_14px_34px_rgba(0,0,0,0.28)]"
+      >
+        <h1
+          id="join-queue-title"
+          className="font-extrabold text-[23px] text-[#263B29]"
+        >
+          {copy.queue.joinModalTitle}
+        </h1>
+        <p className="text-[14.5px] text-[#263B29] mt-3 leading-snug">
+          {copy.queue.joinModalBody(
+            pendingJoinTicket?.attractionName || currentAttraction.name
+          )}
+        </p>
+        <p className="text-[12px] text-[#6B665C] mt-2">
+          {copy.queue.joinModalNote}
+        </p>
+
+        <div className="mt-6 grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            autoFocus
+            onClick={() => {
+              void handleConfirmJoinQueue();
+            }}
+            className="min-h-[50px] bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-[14.5px] px-3 rounded-full transition-colors cursor-pointer"
+          >
+            {copy.queue.joinModalConfirm}
+          </button>
+          <button
+            type="button"
+            onClick={() => setPendingJoinQueueTicketId(null)}
+            className="min-h-[50px] bg-[#E8EFD9] hover:bg-[#d8e4c2] text-[#263B29] font-bold text-[14.5px] px-3 rounded-full transition-colors cursor-pointer"
+          >
+            {copy.queue.cancel}
+          </button>
+        </div>
+      </ModalDialog>
+
+      {/* 3. "Confirm This Ticket?" Irreversible Use Modal (Figma 288:7137) */}
+      <ModalDialog
+        open={showUseTicketModal}
+        onClose={() => setShowUseTicketModal(false)}
+        ariaLabelledBy="use-ticket-title"
+        className="bg-white w-full max-w-[360px] rounded-[34px] px-6 py-8 text-center shadow-[0_14px_34px_rgba(0,0,0,0.28)]"
+      >
+        <h1
+          id="use-ticket-title"
+          className="font-extrabold text-[23px] text-[#263B29]"
+        >
+          {copy.queue.confirmModalTitle}
+        </h1>
+        <p className="text-[14px] text-[#6B665C] mt-3 leading-snug px-2">
+          {copy.queue.confirmModalBody}
+        </p>
+
+        <div className="mt-6 grid grid-cols-2 gap-3.5">
+          <button
+            type="button"
+            onClick={() => {
+              void handleConfirmUseTicket();
+            }}
+            className="min-h-[50px] bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-[15px] rounded-full transition-colors cursor-pointer"
+          >
+            {copy.queue.confirmModalYes}
+          </button>
+          <button
+            type="button"
+            autoFocus
+            onClick={() => setShowUseTicketModal(false)}
+            className="min-h-[50px] bg-[#E8EFD9] hover:bg-[#d8e4c2] text-[#263B29] font-bold text-[15px] rounded-full transition-colors cursor-pointer"
+          >
+            {copy.queue.cancel}
+          </button>
+        </div>
+      </ModalDialog>
+
+      {/* 4. Google Account Chooser Fallback Modal (when GOOGLE_CLIENT_ID is unconfigured) */}
+      <ModalDialog
+        open={showGoogleOAuthChooser}
+        onClose={() => setShowGoogleOAuthChooser(false)}
+        ariaLabelledBy="google-oauth-chooser-title"
+        className="bg-white w-full max-w-[380px] rounded-[28px] p-6 shadow-2xl text-[#263B29]"
+      >
+        <div className="flex items-center justify-between pb-3 border-b border-gray-200">
+          <div className="flex items-center gap-2">
+            <svg className="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
+              <path
+                fill="#4285F4"
+                d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
+              />
+              <path
+                fill="#34A853"
+                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
+              />
+              <path
+                fill="#FBBC05"
+                d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.13-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
+              />
+              <path
+                fill="#EA4335"
+                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
+              />
+            </svg>
+            <span className="text-[13px] font-semibold text-gray-600">
+              {copy.googleChooser.previewTag}
+            </span>
+          </div>
+          <button
+            type="button"
+            aria-label={copy.googleChooser.closeAria}
+            onClick={() => setShowGoogleOAuthChooser(false)}
+            className="text-gray-400 hover:text-gray-700 font-bold text-[16px] cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="mt-4">
+          <h1
+            id="google-oauth-chooser-title"
+            className="font-bold text-[18px] text-gray-900"
+          >
+            {copy.googleChooser.title}
+          </h1>
+          <p className="text-[12.5px] text-gray-500 mt-0.5">
+            {copy.googleChooser.subtitlePrefix}{" "}
+            <span className="font-semibold text-[#4D8B45]">
+              {copy.googleChooser.subtitlePark}
+            </span>
+          </p>
+
+          <div className="mt-4 space-y-2 max-h-60 overflow-y-auto">
+            {useLiveGsi && (
+              <div
+                ref={chooserGsiRef}
+                className={chooserGsiReady ? "flex justify-center pb-2" : "hidden"}
+              />
+            )}
+            {(dbAccounts.filter((a) => !a.isGuest).length > 0
+              ? dbAccounts.filter((a) => !a.isGuest)
+              : [
+                  {
+                    id: "acc-kevcak",
+                    username: "Kevcak",
+                    fullName: "Kevin Cakrun",
+                    email: "kevinCakrun@gmail.com",
+                  },
+                  {
+                    id: "acc-james",
+                    username: "JamesW",
+                    fullName: "James Wijaya",
+                    email: "james.wijaya@gmail.com",
+                  },
+                ]
+            ).map((acct) => (
+              <button
+                key={acct.id}
+                type="button"
+                disabled={isAuthLoading}
+                onClick={() => {
+                  void handleGoogleSignInRequest({ accountId: acct.id });
+                }}
+                className="w-full p-3 rounded-2xl border border-gray-200 hover:bg-[#EDF6E9]/50 flex items-center gap-3 text-left transition-colors cursor-pointer"
+              >
+                <img
+                  src="/assets/visitor/profile-avatar.png"
+                  alt=""
+                  className="w-10 h-10 rounded-full object-cover"
+                />
+                <div className="min-w-0 flex-1">
+                  <p className="font-bold text-[14px] text-gray-900 truncate">
+                    {acct.fullName}
+                  </p>
+                  <p className="text-[12px] text-gray-500 truncate">
+                    {acct.email}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+
+          <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between">
+            <button
+              type="button"
+              onClick={() => {
+                void handleContinueAsGuest();
+              }}
+              className="text-[12.5px] font-bold text-[#4D8B45] hover:underline cursor-pointer"
+            >
+              {copy.googleChooser.continueGuest}
+            </button>
+          </div>
+        </div>
+      </ModalDialog>
+
+      {/* 5. Claim Ticket via Worker QR OR POS Receipt Scanner Modal */}
+      <ModalDialog
+        open={showReceiptScannerModal}
+        onClose={closeScannerModal}
+        ariaLabelledBy="receipt-scanner-title"
+        backdropVariant="dark"
+        className="bg-white w-full max-w-xl rounded-[32px] p-6 shadow-2xl border-2 border-[#4D8B45]/20"
+      >
+        <div className="flex items-start justify-between gap-3 border-b border-[#E8EFD9] pb-3.5">
+          <div>
+            <span className="inline-flex items-center gap-1.5 bg-[#4D8B45] text-white text-[10.5px] font-bold px-2.5 py-0.5 rounded-full">
+              <span>{holderDisplayName}</span>
+              <span>•</span>
+              <span>{copy.scanner.databaseSynced}</span>
+            </span>
+            <h1
+              id="receipt-scanner-title"
+              className="font-extrabold text-[20px] text-[#263B29] mt-1"
+            >
+              {scannerMode === "qr-claim"
+                ? copy.scanner.titleQrClaim
+                : copy.scanner.titlePosOcr}
+            </h1>
+            <p className="text-[12px] text-[#6B665C]">
+              {scannerMode === "qr-claim"
+                ? copy.scanner.subtitleQrClaim
+                : `${vlmCaps.recommendedModel} (${vlmCaps.deviceBackend.toUpperCase()})`}
+            </p>
+          </div>
+          <button
+            type="button"
+            aria-label={copy.scanner.closeAria}
+            onClick={closeScannerModal}
+            className="w-8 h-8 rounded-full bg-[#E8EFD9] text-[#263B29] font-bold flex items-center justify-center cursor-pointer"
+          >
+            ✕
+          </button>
+        </div>
+
+        <div className="mt-4 bg-[#E8EFD9] rounded-full p-1 flex items-center text-[12.5px] font-bold">
+          <button
+            type="button"
+            onClick={() => {
+              stopQrCamera();
+              setScannerMode("qr-claim");
+            }}
+            className={`flex-1 py-2 rounded-full transition-all cursor-pointer ${
+              scannerMode === "qr-claim"
+                ? "bg-[#4D8B45] text-white shadow-xs"
+                : "text-[#263B29]"
+            }`}
+          >
+            {copy.scanner.tabQrClaim}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              stopQrCamera();
+              setScannerMode("pos-ocr");
+            }}
+            className={`flex-1 py-2 rounded-full transition-all cursor-pointer ${
+              scannerMode === "pos-ocr"
+                ? "bg-[#4D8B45] text-white shadow-xs"
+                : "text-[#263B29]"
+            }`}
+          >
+            {copy.scanner.tabPosOcr}
+          </button>
+        </div>
+
+        {scannerMode === "qr-claim" ? (
+          <div className="mt-4 space-y-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() =>
+                  isCameraActive ? stopQrCamera() : handleStartLiveQrCamera()
+                }
+                className={`h-[44px] rounded-2xl font-bold text-[13px] px-3 flex items-center justify-center gap-2 cursor-pointer transition-colors ${
+                  isCameraActive
+                    ? "bg-[#C94B3C] text-white"
+                    : "bg-[#4D8B45] hover:bg-[#3d7236] text-white"
+                }`}
+              >
+                <span>
+                  {isCameraActive
+                    ? copy.scanner.stopCamera
+                    : copy.scanner.startCamera}
+                </span>
+              </button>
+
+              <label className="h-[44px] bg-[#F6F9F2] hover:bg-[#E8EFD9] border border-[#D8E7D2] text-[#263B29] font-bold text-[13px] rounded-2xl px-3 flex items-center justify-center gap-2 cursor-pointer">
+                <span>{copy.scanner.uploadQrImage}</span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture={device.isTouch ? "environment" : undefined}
+                  onChange={handleQrImageUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            {isCameraActive && (
+              <div className="relative bg-black rounded-2xl overflow-hidden border-2 border-[#4D8B45]">
+                <video
+                  ref={videoRef}
+                  playsInline
+                  muted
+                  className="w-full max-h-56 object-cover"
+                />
+                <p className="text-center text-[11px] font-bold text-[#F2C94C] py-1.5 bg-[#263B29]">
+                  {copy.scanner.cameraAimHint}
+                </p>
+              </div>
+            )}
+
+            {qrScanMethodNote && (
+              <p className="text-[12px] font-bold text-[#4D8B45] bg-[#E8EFD9] px-3 py-2 rounded-xl">
+                {qrScanMethodNote}
+              </p>
+            )}
+
+            <div className="bg-[#F9FBF7] rounded-2xl p-3.5 border border-[#D8E7D2] space-y-2">
+              <label
+                htmlFor="visitor-qr-claim-input"
+                className="block text-[12px] font-bold text-[#263B29]"
+              >
+                {copy.scanner.manualInputLabel}
+              </label>
+              <div className="flex gap-2">
+                <input
+                  id="visitor-qr-claim-input"
+                  name="claimCode"
+                  type="text"
+                  autoComplete="off"
+                  autoCorrect="off"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  enterKeyHint="done"
+                  value={qrCodeInput}
+                  onChange={(e) => setQrCodeInput(e.target.value)}
+                  placeholder={copy.scanner.manualInputPlaceholder}
+                  className="flex-1 h-[44px] px-3 rounded-xl border border-[#D8E7D2] bg-white font-mono text-[13px] font-bold text-[#263B29]"
+                />
+                <button
+                  type="button"
+                  disabled={isClaimingQr}
+                  onClick={() => handleClaimWorkerQrCode()}
+                  className="bg-[#F2C94C] hover:bg-[#e5ba38] disabled:opacity-50 text-[#263B29] font-extrabold text-[13px] px-4 rounded-xl cursor-pointer shrink-0"
+                >
+                  {isClaimingQr ? "..." : copy.scanner.claimButton}
+                </button>
+              </div>
+            </div>
+
+            {qrScanError && (
+              <p
+                role="alert"
+                className="text-[12.5px] font-bold text-[#C94B3C] bg-[#FDECE9] px-3.5 py-2.5 rounded-2xl border border-[#C94B3C]/25"
+              >
+                {qrScanError}
+              </p>
+            )}
+
+            <div className="bg-[#F9FBF7] rounded-2xl p-3.5 border border-[#D8E7D2] space-y-2.5">
+              <div className="flex items-center justify-between">
+                <p className="text-[11.5px] font-extrabold uppercase tracking-wider text-[#6B665C]">
+                  {copy.scanner.activeQrsHeading(
+                    availableWorkerQrs.filter((q) => q.status === "AVAILABLE")
+                      .length
+                  )}
+                </p>
+                <Link
+                  href="/worker"
+                  className="text-[11.5px] font-bold text-[#4D8B45] hover:underline"
+                >
+                  {copy.scanner.createInWorker}
+                </Link>
+              </div>
+
+              {availableWorkerQrs.filter((q) => q.status === "AVAILABLE")
+                .length === 0 ? (
+                <div className="text-center py-4 text-[12.5px] text-[#6B665C]">
+                  {copy.scanner.allQrsClaimedPrefix}
+                  <Link
+                    href="/worker"
+                    className="font-bold text-[#4D8B45] underline"
+                  >
+                    /worker
+                  </Link>
+                  {copy.scanner.allQrsClaimedSuffix}
+                </div>
+              ) : (
+                <div className="space-y-2 max-h-56 overflow-y-auto">
+                  {availableWorkerQrs
+                    .filter((q) => q.status === "AVAILABLE")
+                    .map((qr) => (
+                      <div
+                        key={qr.id}
+                        className="p-2.5 rounded-2xl border border-[#E8EFD9] bg-white flex items-center justify-between gap-3"
+                      >
+                        <div className="p-1 bg-white rounded-lg border border-[#E8EFD9] shrink-0">
+                          <QrMatrixSvg value={qr.claimCode} size={52} />
+                        </div>
+                        <div className="min-w-0 flex-1">
+                          <p className="font-extrabold text-[13px] text-[#263B29] truncate">
+                            {qr.activityName} • {qr.totalParticipants}{" "}
+                            {copy.scanner.participantsUnit}
+                          </p>
+                          <p className="font-mono text-[10.5px] font-bold text-[#4D8B45] truncate">
+                            {qr.claimCode}
+                          </p>
+                          <p className="text-[11px] text-[#6B665C]">
+                            {copy.scanner.posBreakdown(
+                              qr.posReceiptNumber,
+                              qr.adultCount,
+                              qr.childCount
+                            )}
+                          </p>
+                        </div>
+                        <button
+                          type="button"
+                          disabled={isClaimingQr}
+                          onClick={() => handleClaimWorkerQrCode(qr.claimCode)}
+                          className="bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-[12px] px-3.5 py-2 rounded-full shrink-0 cursor-pointer"
+                        >
+                          {copy.scanner.scanAndClaim}
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className="mt-4 space-y-3">
+            <div className="flex items-center justify-between">
+              <span className="text-[12.5px] font-bold text-[#263B29]">
+                {copy.scanner.ocrStepHeading}
+              </span>
+              <label className="bg-[#E8EFD9] hover:bg-[#d8e5c3] text-[#4D8B45] font-bold text-[11.5px] px-3 py-1 rounded-full cursor-pointer">
+                <span>
+                  📷{" "}
+                  {device.isTouch
+                    ? copy.scanner.openCamera
+                    : copy.scanner.uploadImage}
+                </span>
+                <input
+                  type="file"
+                  accept="image/*"
+                  capture={device.isTouch ? "environment" : undefined}
+                  onChange={handleReceiptFileUpload}
+                  className="hidden"
+                />
+              </label>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              {SAMPLE_RECEIPT_PRESETS.map((preset) => {
+                const isSelected =
+                  !uploadedReceiptPreview &&
+                  selectedPresetReceipt.id === preset.id;
+                const presetTitle =
+                  lang === "id" && preset.titleId
+                    ? preset.titleId
+                    : preset.title;
+                return (
+                  <button
+                    key={preset.id}
+                    type="button"
+                    onClick={() => {
+                      setUploadedReceiptPreview(null);
+                      setSelectedPresetReceipt(preset);
+                      setLastScanResult(null);
+                    }}
+                    className={`p-2.5 rounded-2xl border text-left transition-all cursor-pointer ${
+                      isSelected
+                        ? "bg-[#4D8B45] text-white border-[#4D8B45]"
+                        : "bg-white text-[#263B29] border-[#D8E7D2] hover:bg-[#E8EFD9]/50"
+                    }`}
+                  >
+                    <p className="font-extrabold text-[11px] truncate">
+                      {preset.receiptId}
+                    </p>
+                    <p
+                      className={`text-[10.5px] truncate mt-0.5 ${
+                        isSelected ? "text-[#E8EFD9]" : "text-[#6B665C]"
+                      }`}
+                    >
+                      {presetTitle}
+                    </p>
+                  </button>
+                );
+              })}
+            </div>
+
+            <div className="bg-[#F9FBF7] rounded-2xl p-4 border border-dashed border-[#6B665C]/40 font-mono text-[11.5px] text-[#263B29] shadow-inner">
+              {uploadedReceiptPreview ? (
+                <div className="flex items-start gap-4">
+                  <img
+                    src={uploadedReceiptPreview.dataUrl}
+                    alt={copy.scanner.uploadedReceiptAlt}
+                    className="w-24 h-32 object-cover rounded-xl border border-[#D8E7D2] shrink-0"
+                  />
+                  <div className="min-w-0 flex-1">
+                    <p className="font-bold text-[12.5px] truncate">
+                      {copy.scanner.uploadedPrefix}{" "}
+                      {uploadedReceiptPreview.name}
+                    </p>
+                    <p className="text-[11px] text-[#6B665C] mt-0.5">
+                      {copy.scanner.processedResolution(
+                        uploadedReceiptPreview.width,
+                        uploadedReceiptPreview.height
+                      )}
+                    </p>
+                    {lastScanResult && (
+                      <div className="mt-2 pt-2 border-t border-dashed border-gray-200 space-y-0.5 text-[11px]">
+                        <p className="font-bold text-[#4D8B45]">
+                          {lastScanResult.kiosk}
+                        </p>
+                        <p>
+                          {copy.scanner.orderRefLabel} {lastScanResult.orderRef}
+                        </p>
+                        <p>
+                          {copy.scanner.orderNumberLabel}{" "}
+                          {lastScanResult.receiptId}
+                        </p>
+                        <p>
+                          {copy.scanner.dateLabel} {lastScanResult.timestamp}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+                </div>
+              ) : (
+                <div className="flex flex-col sm:flex-row items-start gap-4">
+                  {selectedPresetReceipt.imageUrl && (
+                    <img
+                      src={selectedPresetReceipt.imageUrl}
+                      alt={
+                        lang === "id" && selectedPresetReceipt.titleId
+                          ? selectedPresetReceipt.titleId
+                          : selectedPresetReceipt.title
+                      }
+                      className="w-24 h-32 object-cover rounded-xl border border-[#D8E7D2] shrink-0 mx-auto sm:mx-0"
+                    />
+                  )}
+                  <div className="flex-1 w-full">
+                    <div className="text-center border-b border-dashed border-gray-300 pb-2">
+                      <p className="font-bold text-[12.5px]">SQP Park</p>
+                      <p className="text-[10.5px] text-gray-500">
+                        (021) 5961820 • https://scientiasquarepark.com
+                      </p>
+                      <p className="font-bold text-[11.5px] text-[#263B29] mt-0.5">
+                        {selectedPresetReceipt.kiosk}
+                      </p>
+                    </div>
+                    <div className="py-2 space-y-1.5">
+                      {selectedPresetReceipt.items.map((it, i) => (
+                        <div key={i}>
+                          <div className="flex justify-between font-bold">
+                            <span>{it.name}</span>
+                            {it.promoNote && (
+                              <span className="text-[10.5px] font-normal">
+                                {it.promoNote}
+                              </span>
+                            )}
+                          </div>
+                          <div className="flex justify-between text-gray-700">
+                            <span>
+                              {it.qty} x {it.unitPrice} =
+                            </span>
+                            <span className="font-bold">{it.subtotal}</span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                    <div className="border-t border-dashed border-gray-300 pt-1.5 space-y-0.5 text-[11px]">
+                      <div className="flex justify-between font-bold">
+                        <span>
+                          TOTAL ({selectedPresetReceipt.paymentMethod})
+                        </span>
+                        <span>{selectedPresetReceipt.totalAmount}</span>
+                      </div>
+                      <div className="flex justify-between text-gray-500">
+                        <span>{copy.scanner.totalTaxLabel}</span>
+                        <span>{selectedPresetReceipt.taxAmount}</span>
+                      </div>
+                      <div className="pt-1.5 mt-1 border-t border-dashed border-gray-200 text-center space-y-0.5">
+                        <p className="font-bold text-[#4D8B45]">
+                          {copy.scanner.orderRefLabel}{" "}
+                          {selectedPresetReceipt.orderRef}
+                        </p>
+                        <p className="font-extrabold text-[#263B29]">
+                          {copy.scanner.orderNumberLabel}{" "}
+                          {selectedPresetReceipt.receiptId}
+                        </p>
+                        <p className="text-[10.5px] text-gray-500">
+                          {selectedPresetReceipt.timestamp}
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <button
+              type="button"
+              disabled={isScanningReceipt}
+              onClick={handleRunVlmReceiptScan}
+              className="w-full h-[46px] bg-[#F2C94C] hover:bg-[#e5ba38] disabled:opacity-60 text-[#263B29] font-extrabold text-[14.5px] rounded-full shadow-xs cursor-pointer transition-all"
+            >
+              {isScanningReceipt
+                ? vlmStepText || copy.scanner.scanningReceipt
+                : copy.scanner.scanReceiptCta}
+            </button>
+
+            {lastScanResult && (
+              <div className="bg-[#E8EFD9] rounded-2xl p-4 space-y-3 border border-[#4D8B45]/30">
+                <div className="flex items-center justify-between flex-wrap gap-1">
+                  <div>
+                    <p className="font-extrabold text-[13px] text-[#263B29]">
+                      ✓ {copy.scanner.orderNumberLabel}{" "}
+                      {lastScanResult.receiptId}
+                    </p>
+                    <p className="text-[11px] font-semibold text-[#6B665C]">
+                      {copy.scanner.orderRefLabel} {lastScanResult.orderRef} •{" "}
+                      {lastScanResult.kiosk}
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-bold text-[#4D8B45]">
+                    {lastScanResult.inferenceTimeMs} ms •{" "}
+                    {(lastScanResult.confidence * 100).toFixed(1)}%{" "}
+                    {copy.scanner.confidenceSuffix}
+                  </span>
+                </div>
+
+                <div className="space-y-1.5">
+                  {lastScanResult.tickets.map((t) => (
+                    <div
+                      key={t.id}
+                      className="bg-white rounded-xl px-3.5 py-2.5 flex items-center justify-between border border-[#4D8B45]/20"
+                    >
+                      <div>
+                        <p className="font-extrabold text-[13.5px] text-[#263B29]">
+                          {t.attractionName} ({t.guestSummaryMyTickets})
+                        </p>
+                        <p className="text-[11px] text-[#6B665C]">
+                          {copy.scanner.orderNumberLabel}{" "}
+                          <span className="font-bold">{t.receiptId}</span> •{" "}
+                          {t.validDateLine1}
+                        </p>
+                      </div>
+                      <span className="bg-[#E8EFD9] text-[#4D8B45] font-bold text-[11px] px-2.5 py-1 rounded-full">
+                        {copy.scanner.readyBadge}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={handleApplyScannedReceiptTickets}
+                  className="w-full h-[46px] bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-[14px] rounded-full shadow-sm cursor-pointer"
+                >
+                  {copy.scanner.loadTicketsCta(lastScanResult.tickets.length)}
+                </button>
+              </div>
+            )}
+          </div>
+        )}
+      </ModalDialog>
+
+      {/* 6. Logout Confirmation Modal (Figma 420:751) */}
+      <ModalDialog
+        open={showLogoutModal}
+        onClose={() => setShowLogoutModal(false)}
+        ariaLabelledBy="logout-modal-title"
+        className="bg-white w-full max-w-[350px] rounded-[34px] p-7 text-center shadow-2xl"
+      >
+        <div className="mx-auto w-[54px] h-[54px] rounded-full bg-[#FDECE9] flex items-center justify-center mb-3">
+          <img
+            src="/assets/visitor/icon-logout.svg"
+            alt=""
+            className="w-6 h-6"
+          />
+        </div>
+        <h1
+          id="logout-modal-title"
+          className="font-extrabold text-[22px] text-[#263B29]"
+        >
+          {authMode === "guest"
+            ? copy.profile.logoutModalGuestTitle
+            : copy.profile.logoutModalTitle}
+        </h1>
+        <p className="text-[14px] text-[#6B665C] mt-2 leading-snug">
+          {authMode === "guest"
+            ? copy.profile.logoutModalGuestBody
+            : copy.profile.logoutModalBody(userProfile.username)}
+        </p>
+        <div className="mt-6 grid grid-cols-2 gap-3">
+          <button
+            type="button"
+            autoFocus
+            onClick={() => setShowLogoutModal(false)}
+            className="min-h-[48px] bg-[#E8EFD9] hover:bg-[#dce6c4] text-[#263B29] font-bold text-[15px] rounded-full cursor-pointer"
+          >
+            {copy.profile.cancel}
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              void handleLogoutConfirm();
+            }}
+            className="min-h-[48px] bg-[#C94B3C] hover:bg-[#b53e30] text-white font-bold text-[15px] rounded-full cursor-pointer"
+          >
+            {copy.profile.logoutModalConfirm}
+          </button>
+        </div>
+      </ModalDialog>
+
+      {/* 7. Account Data Saved Confirmation Modal (Figma 420:763) */}
+      <ModalDialog
+        open={showProfileSavedModal}
+        onClose={() => {
+          setShowProfileSavedModal(false);
+          setProfileSubView("account-data");
+        }}
+        ariaLabelledBy="profile-saved-title"
+        className="bg-white w-full max-w-[344px] rounded-[34px] p-7 text-center shadow-2xl"
+      >
+        <div className="mx-auto w-[54px] h-[54px] rounded-full bg-[#E8EFD9] flex items-center justify-center mb-3">
+          <img
+            src="/assets/visitor/icon-check.svg"
+            alt=""
+            className="w-6 h-6"
+          />
+        </div>
+        <h1
+          id="profile-saved-title"
+          className="font-extrabold text-[21px] text-[#263B29]"
+        >
+          {copy.profile.savedModalTitle}
+        </h1>
+        <p className="text-[14px] text-[#6B665C] mt-2">
+          {copy.profile.savedModalBody}
+        </p>
+        <button
+          type="button"
+          autoFocus
+          onClick={() => {
+            setShowProfileSavedModal(false);
+            setProfileSubView("account-data");
+          }}
+          className="mt-5 w-full min-h-[48px] bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-[15px] rounded-full cursor-pointer"
+        >
+          {copy.profile.done}
+        </button>
+      </ModalDialog>
+
+      {/* 8. Password Updated Confirmation Modal */}
+      <ModalDialog
+        open={showPasswordSuccessModal}
+        onClose={() => {
+          setShowPasswordSuccessModal(false);
+          setProfileSubView("account-data");
+        }}
+        ariaLabelledBy="password-updated-title"
+        className="bg-white w-full max-w-[344px] rounded-[34px] p-7 text-center shadow-2xl"
+      >
+        <div className="mx-auto w-[54px] h-[54px] rounded-full bg-[#E8EFD9] flex items-center justify-center mb-3">
+          <img
+            src="/assets/visitor/icon-check.svg"
+            alt=""
+            className="w-6 h-6"
+          />
+        </div>
+        <h1
+          id="password-updated-title"
+          className="font-extrabold text-[21px] text-[#263B29]"
+        >
+          {copy.profile.passwordModalTitle}
+        </h1>
+        <p className="text-[14px] text-[#6B665C] mt-2">
+          {copy.profile.passwordModalBody}
+        </p>
+        <button
+          type="button"
+          autoFocus
+          onClick={() => {
+            setShowPasswordSuccessModal(false);
+            setProfileSubView("account-data");
+          }}
+          className="mt-5 w-full min-h-[48px] bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-[15px] rounded-full cursor-pointer"
+        >
+          {copy.profile.done}
+        </button>
+      </ModalDialog>
     </div>
   );
 }

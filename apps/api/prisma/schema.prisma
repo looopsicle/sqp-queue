@@ -349,3 +349,188 @@ model PushSubscription {
   @@index([guestSessionId])
   @@map("push_subscription")
 }
+
+// ==========================================
+// POC ACCOUNT & WORKER QR MODELS
+// ==========================================
+
+model Account {
+  id           String           @id @default(cuid())
+  username     String           @unique
+  fullName     String
+  email        String           @unique
+  phone        String           @default("")
+  passwordHash String
+  isGuest      Boolean          @default(false)
+  createdAt    DateTime         @default(now())
+  updatedAt    DateTime         @updatedAt
+  tickets      VisitorTicket[]
+  claimedQrs   WorkerQrTicket[]
+}
+
+model WorkerQrTicket {
+  id                 String                 @id @default(cuid())
+  claimCode          String                 @unique
+  posReceiptNumber   String
+  attractionId       String
+  attractionName     String
+  activityName       String
+  bundlingName       String?
+  adultCount         Int                    @default(0)
+  childCount         Int                    @default(0)
+  totalParticipants  Int
+  status             String                 @default("AVAILABLE") // AVAILABLE | CLAIMED | EXPIRED
+  issuedByWorker     String
+  claimedByAccountId String?
+  claimedByAccount   Account?               @relation(fields: [claimedByAccountId], references: [id], onDelete: SetNull)
+  createdAt          DateTime               @default(now())
+  claimedAt          DateTime?
+  expiresAt          DateTime?              @db.Timestamptz(6)
+  editLogs           WorkerTicketEditLog[]
+  incidents          WorkerIncidentReport[]
+
+  @@unique([posReceiptNumber, attractionId])
+}
+
+model VisitorTicket {
+  id                    String    @id @default(cuid())
+  accountId             String
+  account               Account   @relation(fields: [accountId], references: [id], onDelete: Cascade)
+  claimCode             String?
+  workerQrTicketId      String?
+  receiptId             String
+  orderRef              String?
+  attractionId          String
+  attractionName        String
+  guestSummaryHome      String
+  guestSummaryMyTickets String
+  holderName            String
+  membersLabel          String
+  validDateLine1        String
+  validDateLine2        String
+  includesJson          String
+  queueStatus           String    @default("not_joined") // not_joined | in_queue | used
+  queuePosition         String
+  queueNodesJson        String
+  estimatedBoardingTime String
+  joinedQueueAt         String
+  usedDateText          String?
+  expiresAt             DateTime? @db.Timestamptz(6)
+  createdAt             DateTime  @default(now())
+  updatedAt             DateTime  @updatedAt
+}
+
+// ==========================================
+// WORKER PORTAL V2 MODELS (FIGMA 4:3)
+// ==========================================
+
+model StaffAccount {
+  id                   String                 @id @default(cuid())
+  username             String                 @unique
+  email                String                 @unique
+  fullName             String
+  employeeCode         String                 @unique
+  passwordHash         String
+  assignedAttractionId String // sqp-express | adventure-ropes | wall-climbing
+  avatarUrl            String                 @default("")
+  isActive             Boolean                @default(true)
+  createdAt            DateTime               @default(now()) @db.Timestamptz(6)
+  updatedAt            DateTime               @updatedAt @db.Timestamptz(6)
+  sessions             StaffSession[]
+  editLogs             WorkerTicketEditLog[]
+  incidents            WorkerIncidentReport[]
+  activityLogs         WorkerActivityLog[]
+
+  @@index([assignedAttractionId])
+}
+
+model StaffSession {
+  id             String       @id @default(cuid())
+  staffAccountId String
+  staffAccount   StaffAccount @relation(fields: [staffAccountId], references: [id], onDelete: Cascade)
+  tokenHash      String       @unique
+  expiresAt      DateTime     @db.Timestamptz(6)
+  revokedAt      DateTime?    @db.Timestamptz(6)
+  createdAt      DateTime     @default(now()) @db.Timestamptz(6)
+
+  @@index([staffAccountId])
+}
+
+model RideOperationalConfig {
+  id                 String   @id // sqp-express | adventure-ropes | wall-climbing
+  displayName        String
+  operationalStatus  String   @default("BUKA") // BUKA | JEDA | TUTUP
+  capModeOverride    String?
+  maxParticipantsCap Int?
+  activeBatchCode    String
+  nextBatchSeq       Int      @default(13)
+  updatedByStaffId   String?
+  updatedAt          DateTime @updatedAt @db.Timestamptz(6)
+}
+
+model WorkerQueueEntry {
+  id              String    @id @default(cuid())
+  attractionId    String
+  batchCode       String
+  ticketNumber    String
+  participantName String
+  partySize       Int       @default(1)
+  status          String    @default("QUEUED") // QUEUED | CALLED | COMPLETED | MISSED
+  visitorTicketId String?
+  createdAt       DateTime  @default(now()) @db.Timestamptz(6)
+  calledAt        DateTime? @db.Timestamptz(6)
+  completedAt     DateTime? @db.Timestamptz(6)
+
+  @@index([attractionId, status])
+}
+
+model WorkerTicketEditLog {
+  id               String         @id @default(cuid())
+  workerQrTicketId String
+  workerQrTicket   WorkerQrTicket @relation(fields: [workerQrTicketId], references: [id], onDelete: Cascade)
+  attractionId     String
+  staffAccountId   String
+  staffAccount     StaffAccount   @relation(fields: [staffAccountId], references: [id], onDelete: Cascade)
+  posReceiptNumber String
+  previousAdults   Int
+  previousChildren Int
+  newAdults        Int
+  newChildren      Int
+  reasonCategory   String
+  reasonNote       String
+  createdAt        DateTime       @default(now()) @db.Timestamptz(6)
+
+  @@index([attractionId, createdAt])
+}
+
+model WorkerIncidentReport {
+  id               String          @id @default(cuid())
+  attractionId     String
+  staffAccountId   String
+  staffAccount     StaffAccount    @relation(fields: [staffAccountId], references: [id], onDelete: Cascade)
+  workerQrTicketId String?
+  workerQrTicket   WorkerQrTicket? @relation(fields: [workerQrTicketId], references: [id], onDelete: SetNull)
+  referenceNumber  String
+  incidentType     String
+  staffNotes       String
+  status           String          @default("PENDING_SUPERVISOR")
+  createdAt        DateTime        @default(now()) @db.Timestamptz(6)
+  resolvedAt       DateTime?       @db.Timestamptz(6)
+
+  @@index([attractionId, createdAt])
+}
+
+model WorkerActivityLog {
+  id             String        @id @default(cuid())
+  attractionId   String
+  staffAccountId String?
+  staffAccount   StaffAccount? @relation(fields: [staffAccountId], references: [id], onDelete: SetNull)
+  category       String // QR_ISSUED | QR_CLAIMED | TICKET_EDITED | QUEUE_STATUS | BATCH_EVENT | INCIDENT
+  referenceCode  String
+  summary        String
+  statusBadge    String
+  metadataJson   String?
+  createdAt      DateTime      @default(now()) @db.Timestamptz(6)
+
+  @@index([attractionId, createdAt])
+}

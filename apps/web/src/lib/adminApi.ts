@@ -1,0 +1,179 @@
+export type AdminAttractionId = "sqp-express" | "adventure-ropes" | "wall-climbing";
+
+export interface AdminProfile {
+  id: string;
+  username: string;
+  email: string;
+  fullName: string;
+  employeeCode: string;
+  role: "ADMIN";
+  avatarUrl: string;
+}
+
+export interface AdminAttractionSummary {
+  id: AdminAttractionId;
+  name: string;
+  category: string;
+  location: string;
+  operationalStatus: "BUKA" | "JEDA" | "TUTUP";
+  maxParticipantsCap: number;
+  capMode: string;
+  activeBatchCode: string;
+  nextBatchCode: string;
+  waitingCount: number;
+  calledCount: number;
+  issuedQrCount: number;
+  availableQrCount: number;
+  claimedQrCount: number;
+  freePassCount: number;
+}
+
+export interface AdminActivityLogItem {
+  id: string;
+  attractionId?: string;
+  attractionName?: string;
+  category: string;
+  referenceCode: string;
+  summary: string;
+  statusBadge: string;
+  staffUsername: string;
+  createdAt: string;
+}
+
+export interface AdminIncidentItem {
+  id: string;
+  attractionId: string;
+  attractionName?: string;
+  referenceNumber: string;
+  incidentType: string;
+  staffNotes: string;
+  status: string;
+  staffUsername: string;
+  createdAt: string;
+  resolvedAt: string | null;
+}
+
+export interface AdminTicketingPolicy {
+  timeBasedTicketingEnabled: boolean;
+  isPastParkClose: boolean;
+  clockPastParkClose: boolean;
+  parkCloseTimeWib: string;
+  updatedAt: string;
+}
+
+export interface AdminWeatherPolicy {
+  adventureRopesRainSuspended: boolean;
+  rainWarningMessageId: string;
+  rainWarningMessageEn: string;
+  updatedAt: string;
+}
+
+export interface AdminDashboardResponse {
+  stats: {
+    ticketsToday: number;
+    activeQueueTotal: number;
+    completedToday: number;
+    pendingIncidents: number;
+    activeGuestSessions: number;
+  };
+  ticketingPolicy?: AdminTicketingPolicy;
+  weatherPolicy?: AdminWeatherPolicy;
+  attractions: AdminAttractionSummary[];
+  recentActivities: AdminActivityLogItem[];
+}
+
+export interface AdminQueueEntryItem {
+  id: string;
+  attractionId: AdminAttractionId;
+  batchCode: string;
+  ticketNumber: string;
+  participantName: string;
+  partySize: number;
+  status: "QUEUED" | "CALLED" | "COMPLETED" | "MISSED";
+  createdAt: string;
+}
+
+export interface AdminQrTicketItem {
+  id: string;
+  claimCode: string;
+  posReceiptNumber: string;
+  attractionId: string;
+  attractionName: string;
+  adultCount: number;
+  childCount: number;
+  totalParticipants: number;
+  status: string;
+  issuedByWorker: string;
+  createdAt: string;
+  expiresAt: string | null;
+}
+
+export interface AdminVisitorTicketItem {
+  id: string;
+  receiptId: string;
+  claimCode: string | null;
+  attractionId: string;
+  attractionName: string;
+  holderName: string;
+  membersLabel: string;
+  queueStatus: string;
+  queuePosition: string;
+  validDateLine1: string;
+  createdAt: string;
+}
+
+export async function adminFetch<T>(
+  path: string,
+  init?: RequestInit
+): Promise<{ ok: boolean; status: number; data: T | null; error?: string }> {
+  try {
+    const res = await fetch(path, {
+      credentials: "include",
+      cache: "no-store",
+      ...init,
+      headers: {
+        ...(init?.body ? { "Content-Type": "application/json" } : {}),
+        ...(init?.headers ?? {}),
+      },
+    });
+    const json = (await res.json().catch(() => null)) as
+      | (T & { error?: string })
+      | null;
+    if (!res.ok) {
+      return {
+        ok: false,
+        status: res.status,
+        data: json,
+        error: json?.error || `Permintaan gagal (${res.status}).`,
+      };
+    }
+    return { ok: true, status: res.status, data: json };
+  } catch {
+    return {
+      ok: false,
+      status: 0,
+      data: null,
+      error: "Tidak dapat terhubung ke server API.",
+    };
+  }
+}
+
+export function formatRideStatusLabel(status: string): "Buka" | "Jeda" | "Tutup" {
+  if (status === "JEDA") return "Jeda";
+  if (status === "TUTUP") return "Tutup";
+  return "Buka";
+}
+
+export function formatTimeWib(iso: string): string {
+  try {
+    return new Date(iso).toLocaleString("id-ID", {
+      timeZone: "Asia/Jakarta",
+      day: "2-digit",
+      month: "short",
+      hour: "2-digit",
+      minute: "2-digit",
+    });
+  } catch {
+    return iso;
+  }
+}
