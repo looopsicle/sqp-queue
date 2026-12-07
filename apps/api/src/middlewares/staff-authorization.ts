@@ -36,6 +36,14 @@ export function authorizeRole(...allowedRoles: StaffRole[]) {
                 })
             }
 
+            if (!staffProfile.isActive) {
+                return res.status(403).json({
+                    success: false,
+                    code: "STAFF_INACTIVE",
+                    message: "Your staff account has been deactivated.",
+                })
+            }
+
             if (!allowedRoles.includes(staffProfile.role)) {
                 return res.status(403).json({
                     success: false,

@@ -2,6 +2,7 @@
 import { Router } from "express";
 
 import { authenticate } from "../middlewares/authenticate.js";
+import { authenticateGuest } from "../middlewares/authenticate-guest.js";
 import { authorizeRole } from "../middlewares/staff-authorization.js";
 
 import {
@@ -11,12 +12,22 @@ import {
     getQueueSessions,
     updateQueueSessionController,
     updateQueueSessionStatusController,
+    getAvailableQueueSessionsController
 } from "../controllers/queue-session.controller.js";
 
 const router = Router()
 
 // Semua endpoint memerlukan autentikasi.
 router.use(authenticate)
+
+// Available Queue Sessions - Visitor
+router.get(
+  "/available",
+  authenticate,
+  getAvailableQueueSessionsController
+)
+
+router.get("/available/guest", authenticateGuest, getAvailableQueueSessionsController)
 
 // SUPER_ADMIN dan STAFF boleh melihat sesi.
 router.get(

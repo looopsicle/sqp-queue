@@ -1,6 +1,5 @@
 
-import type { Request, Response } from "express"
-
+import type { NextFunction, Request, Response } from "express"
 import {
     createQueueSession,
     deleteQueueSession,
@@ -20,6 +19,7 @@ import {
     updateQueueSessionStatus,
     type QueueMode,
     type QueueSessionStatus,
+    getAvailableQueueSessions 
 } from "../services/queue-session.service.js"
 
 const UUID_REGEX =
@@ -570,5 +570,41 @@ export async function deleteQueueSessionController(
         })
     } catch (error) {
         return handleQueueSessionError(res, error)
+    }
+}
+
+export async function getAvailableQueueSessionsController(
+    req: Request,
+    res: Response,
+    next: NextFunction
+) {
+    try {
+        const attractionId = req.query.attractionId
+
+        if (
+            attractionId !== undefined &&
+            (
+                typeof attractionId !== "string" ||
+                !UUID_REGEX.test(attractionId)
+            )
+            ) {
+            return res.status(400).json({
+                success: false,
+                code: "INVALID_ATTRACTION_ID",
+                message: "A valid attraction ID is required."
+            })
+        }
+
+        const queueSessions = await getAvailableQueueSessions(
+            attractionId as string | undefined
+        )
+
+        return res.status(200).json({
+            success: true,
+            message: "Available Queue Sessions retrieved successfully.",
+            data: queueSessions
+        })
+    } catch (error) {
+        return next(error)
     }
 }

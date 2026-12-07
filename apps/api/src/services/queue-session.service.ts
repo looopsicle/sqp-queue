@@ -211,6 +211,14 @@ async function ensureNoOverlappingSession(
         excludeSessionId?: string;
     },
 ) {
+    console.log("CHECKING QUEUE SESSION OVERLAP")
+    console.log({
+        attractionId: data.attractionId,
+        startsAt: data.startsAt.toISOString(),
+        endsAt: data.endsAt.toISOString(),
+        excludeSessionId: data.excludeSessionId,
+    })
+    
     const overlappingSession = await tx.queueSession.findFirst({
         where: {
             attractionId: data.attractionId,
@@ -231,6 +239,8 @@ async function ensureNoOverlappingSession(
             id: true,
         },
     })
+
+    console.log("OVERLAPPING SESSION RESULT:", overlappingSession)
 
     if (overlappingSession) {
         throw new QueueSessionOverlapError()
@@ -520,4 +530,47 @@ export async function deleteQueueSession(id: string) {
             where: { id },
         })
     })
+}
+
+export async function getAvailableQueueSessions(
+    attractionId?: string
+) {
+    const now = new Date()
+
+    const queueSessions = await prisma.queueSession.findMany({
+        where: {
+            status: "ACTIVE",
+            startsAt: {
+                lte: now
+            },
+            endsAt: {
+                gt: now
+            },
+            ...(attractionId ? { attractionId } : {})
+        },
+        select: {
+            id: true,
+            attractionId: true,
+            queueMode: true,
+            capacity: true,
+            maxDurationMinutes: true,
+            startsAt: true,
+            endsAt: true,
+            status: true,
+
+            attraction: {
+                select: {
+                id: true,
+                name: true,
+                category: true,
+                parentAttractionId: true
+                }
+            }
+        },
+            orderBy: {
+            startsAt: "asc"
+        }
+    })
+
+    return queueSessions
 }
