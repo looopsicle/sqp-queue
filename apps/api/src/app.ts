@@ -12,6 +12,7 @@ import queueSessionRouter from "./routes/queue-session.routes.js"
 import externalTicketRouter from "./routes/external-ticket.routes.js"
 import queuePassRouter from "./routes/queue-pass.routes.js"
 import queueEntryRouter from "./routes/queue-entry.routes.js"
+import queueOperationRouter from "./routes/queue-operation.routes.js"
 
 import { prisma } from "./lib/prisma.js"
 
@@ -37,6 +38,7 @@ app.use("/api/queue-sessions", queueSessionRouter)
 app.use("/api/external-tickets", externalTicketRouter)
 app.use("/api/queue-passes", queuePassRouter)
 app.use("/api/queue-entries", queueEntryRouter)
+app.use("/api/queue-operations", queueOperationRouter)
 
 app.get("/api/health", async (_req, res) => {
     try {

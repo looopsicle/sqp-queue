@@ -1,6 +1,5 @@
 
 import { prisma } from "../lib/prisma.js"
-import type { Prisma } from "../generated/prisma/client.js"
 
 type QueueEntryOwner =
     | { userId: string; guestSessionId?: never }
@@ -55,8 +54,15 @@ export class QueueSessionAttractionMismatchError extends Error {
     }
 }
 
+export class QueueEntryNotFoundError extends Error {
+    constructor() {
+        super("Queue Entry was not found.")
+        this.name = "QueueEntryNotFoundError"
+    }
+}
+
 async function lockQueuePass(
-    tx: Prisma.TransactionClient,
+    tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
     queuePassId: string,
 ) {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
@@ -72,7 +78,7 @@ async function lockQueuePass(
 }
 
 async function lockQueueSession(
-    tx: Prisma.TransactionClient,
+    tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
     sessionId: string,
 ) {
     const rows = await tx.$queryRaw<Array<{ id: string }>>`
@@ -100,7 +106,6 @@ export async function joinQueue(data: {
     }
 
     return prisma.$transaction(async (tx) => {
-        // Lock Queue Pass to prevent it from being used twice.
         await lockQueuePass(tx, data.queuePassId)
 
         const queuePass = await tx.queuePass.findUnique({
@@ -120,7 +125,6 @@ export async function joinQueue(data: {
             throw new QueuePassNotFoundError()
         }
 
-        // Verify Queue Pass ownership.
         const isOwner =
             "userId" in data.owner
                 ? queuePass.userId === data.owner.userId
@@ -150,7 +154,6 @@ export async function joinQueue(data: {
             )
         }
 
-        // Lock Queue Session to serialize ticket number assignment.
         await lockQueueSession(tx, data.sessionId)
 
         const now = new Date()
@@ -191,7 +194,6 @@ export async function joinQueue(data: {
             )
         }
 
-        // Get the latest ticket number in this session.
         const latestEntry = await tx.queueEntry.aggregate({
             where: {
                 sessionId: session.id,
@@ -204,7 +206,6 @@ export async function joinQueue(data: {
         const ticketNumber =
             (latestEntry._max.ticketNumber ?? 0) + 1
 
-        // Create Queue Entry.
         return tx.queueEntry.create({
             data: {
                 queuePassId: queuePass.id,
@@ -235,14 +236,6 @@ export async function joinQueue(data: {
             },
         })
     })
-}
-
-
-export class QueueEntryNotFoundError extends Error {
-    constructor() {
-        super("Queue Entry was not found.")
-        this.name = "QueueEntryNotFoundError"
-    }
 }
 
 export async function listMyQueueEntries(owner: QueueEntryOwner) {
