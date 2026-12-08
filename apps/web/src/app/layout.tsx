@@ -1,5 +1,11 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import "./globals.css";
+
+export const viewport: Viewport = {
+  width: "device-width",
+  initialScale: 1,
+  viewportFit: "cover",
+};
 
 export const metadata: Metadata = {
   title: "Scientia Square Park | Virtual Queue & Visitor Portal",
@@ -27,7 +33,7 @@ export default function RootLayout({
         />
       </head>
       <body
-        className="min-h-full flex flex-col bg-[#FFF4DC] text-[#263B29]"
+        className="min-h-full flex flex-col bg-white text-[#263B29]"
         suppressHydrationWarning
       >
         {children}

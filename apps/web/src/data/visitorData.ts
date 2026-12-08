@@ -62,6 +62,16 @@ export interface VisitorTicket {
   estimatedBoardingTime: string;
   joinedQueueAt: string;
   usedDateText?: string;
+  usedAt?: string;
+  completedSubActivities?: string[];
+  bundlingName?: string;
+  estimatedWaitMinutes?: number;
+  peopleAheadCount?: number;
+  expiresAt?: string;
+  isExpired?: boolean;
+  queueCallStatus?: "QUEUED" | "CALLED" | "COMPLETED" | "MISSED";
+  calledAt?: string;
+  calledTicketNumber?: string;
 }
 
 export interface SampleReceiptPreset {
@@ -69,6 +79,7 @@ export interface SampleReceiptPreset {
   receiptId: string; // Order Number (e.g. SQP261102103019)
   orderRef: string; // Order Ref (e.g. SQP-261102160236150UA)
   title: string;
+  titleId?: string;
   imageUrl: string;
   timestamp: string;
   kiosk: string;
@@ -95,7 +106,7 @@ export const ATTRACTIONS: Record<AttractionId, Attraction> = {
     name: "SQP Express",
     category: "Rides • Family Activity",
     status: "Operational",
-    stripWaitLabel: "10 min wait • operational",
+    stripWaitLabel: "20 min wait • operational",
     waitMinutes: 20,
     inQueueCount: 20,
     heroImage: "/assets/visitor/sqp-express.png",
@@ -106,7 +117,7 @@ export const ATTRACTIONS: Record<AttractionId, Attraction> = {
     shortHours: "08:00 - 17:00, 08:00 - 18:00",
     shortPrice: "RP50.000 - RP65.000",
     description:
-      "Nikmati petualangan seru bersama keluarga dengan SQP Express! Kereta mini klasik ini siap mengajak kamu berkeliling area taman yang asri dan penuh petualangan seru. Duduk santai, nikmati pemandangan hijau di sepanjang jalur, dan rasakan pengalaman naik kereta yang menyenangkan untuk anak-anak maupun orang dewasa.",
+      "Enjoy an exciting family adventure on the SQP Express! This classic mini train is ready to take you around the lush and adventure-filled park grounds. Sit back, take in the green scenery along the track, and enjoy a fun train ride experience for both kids and adults.",
     requirements: [
       {
         icon: "/assets/visitor/icon-steam-train.svg",
@@ -133,7 +144,7 @@ export const ATTRACTIONS: Record<AttractionId, Attraction> = {
     safetyIcon: "/assets/visitor/icon-warning.svg",
     showSafetyHeading: true,
     safetyBullets: [
-      "Children with special need must be accompanied by an adult",
+      "Children with special needs must be accompanied by an adult",
       "Pregnant women and visitors with hypertension or heart conditions are not advised to ride",
     ],
     operatingHours: [
@@ -148,13 +159,13 @@ export const ATTRACTIONS: Record<AttractionId, Attraction> = {
     name: "Wall Climbing",
     category: "Adventure • Sport Activity",
     status: "Operational",
-    stripWaitLabel: "10 min wait • operational",
+    stripWaitLabel: "20 min wait • operational",
     waitMinutes: 20,
     inQueueCount: 20,
     heroImage: "/assets/visitor/detail-wall-climbing.png",
     cardImage: "/assets/visitor/wall-climbing.png",
     avatarImage: "/assets/visitor/avatar-wall-climbing.png",
-    ticketIllustration: "/assets/visitor/ticket-wall-climbing.png",
+    ticketIllustration: "/assets/visitor/illus-wall-climbing.png",
     ticketCardBg: "#E8EFD9",
     shortHours: "08:00 - 11:00 | 16:00 - 18:00...",
     shortPrice: "Free",
@@ -180,7 +191,7 @@ export const ATTRACTIONS: Record<AttractionId, Attraction> = {
     safetyBullets: [],
     operatingHours: [
       { label: "Weekday:", value: "08:00 - 11:00 | 16:00 - 18:00" },
-      { label: "Weekend & Holiday:", value: "08:00 - 18:00 | 15:00 - 19:00" },
+      { label: "Weekend & Holiday:", value: "08:00 - 11:00 | 15:00 - 19:00" },
     ],
     priceSummary: "Free",
     ctaLabel: "Claim My Ticket",
@@ -190,13 +201,13 @@ export const ATTRACTIONS: Record<AttractionId, Attraction> = {
     name: "Adventure Ropes",
     category: "Adventure • Outdoor Activity",
     status: "Operational",
-    stripWaitLabel: "10 min wait • operational",
+    stripWaitLabel: "20 min wait • operational",
     waitMinutes: 20,
     inQueueCount: 20,
     heroImage: "/assets/visitor/adventure-ropes.png",
     cardImage: "/assets/visitor/adventure-ropes.png",
     avatarImage: "/assets/visitor/avatar-adventure-ropes.png",
-    ticketIllustration: "/assets/visitor/illus-ropes.svg",
+    ticketIllustration: "/assets/visitor/ropes-course-scene.png",
     ticketCardBg: "#DDE9A9",
     shortHours: "08:00 - 11:00 | 16:00 - 18:00...",
     shortPrice: "RP25.000 - RP50.000",
@@ -204,7 +215,7 @@ export const ATTRACTIONS: Record<AttractionId, Attraction> = {
       "Take on rope challenges and get the thrill of gliding through the air at Scientia Square Park. Experience high ropes obstacles and the Roll Glider with complete safety harness equipment.",
     requirements: [
       {
-        icon: "/assets/visitor/icon-users-orange.svg",
+        icon: "/assets/visitor/icon-roll-glider.svg",
         label: "Roll Glider",
         bullets: [
           "Weight: 30 - 100 kg",
@@ -213,12 +224,12 @@ export const ATTRACTIONS: Record<AttractionId, Attraction> = {
         ],
       },
       {
-        icon: "/assets/visitor/icon-user-orange.svg",
+        icon: "/assets/visitor/icon-high-ropes.svg",
         label: "High Ropes",
         bullets: ["Minimum height: 135 cm", "Maximum weight: 120 kg"],
       },
       {
-        icon: "/assets/visitor/icon-parent-child.svg",
+        icon: "/assets/visitor/icon-kiddy-ropes.svg",
         label: "Kiddy Ropes",
         bullets: ["Minimum height: 135 cm", "Maximum weight: 120 kg"],
       },
@@ -226,11 +237,12 @@ export const ATTRACTIONS: Record<AttractionId, Attraction> = {
     safetyIcon: "/assets/visitor/icon-warning.svg",
     showSafetyHeading: false,
     safetyBullets: [
+      "Adventure Ropes does not operate during rain for your safety while playing",
       "Wear suitable footwear, tie long hair, and remove loose items and jewelry before playing",
     ],
     operatingHours: [
       { label: "Weekday:", value: "08:00 - 11:00 | 16:00 - 18:00" },
-      { label: "Weekend & Holiday:", value: "08:00 - 18:00 | 15:00 - 19:00" },
+      { label: "Weekend & Holiday:", value: "08:00 - 11:00 | 15:00 - 19:00" },
     ],
     priceTiers: [
       {
@@ -246,6 +258,185 @@ export const ATTRACTIONS: Record<AttractionId, Attraction> = {
   },
 };
 
+export interface LocalizedAttractionFields {
+  category: string;
+  shortHours: string;
+  shortPrice: string;
+  collapsedDescription?: string;
+  description: string;
+  requirements: AttractionRequirement[];
+  safetyBullets: string[];
+  operatingHours: { label: string; value: string }[];
+  priceSummary?: string;
+  priceTiers?: PriceTier[];
+}
+
+const ATTRACTION_I18N: Record<"en" | "id", Record<AttractionId, LocalizedAttractionFields>> = {
+  en: {
+    "sqp-express": {
+      category: ATTRACTIONS["sqp-express"].category,
+      shortHours: ATTRACTIONS["sqp-express"].shortHours,
+      shortPrice: ATTRACTIONS["sqp-express"].shortPrice,
+      collapsedDescription:
+        "Enjoy an exciting family adventure on the SQP Express! This classic mini train is ready to take you around ",
+      description: ATTRACTIONS["sqp-express"].description,
+      requirements: ATTRACTIONS["sqp-express"].requirements,
+      safetyBullets: ATTRACTIONS["sqp-express"].safetyBullets,
+      operatingHours: ATTRACTIONS["sqp-express"].operatingHours,
+      priceSummary: ATTRACTIONS["sqp-express"].priceSummary,
+    },
+    "wall-climbing": {
+      category: ATTRACTIONS["wall-climbing"].category,
+      shortHours: ATTRACTIONS["wall-climbing"].shortHours,
+      shortPrice: ATTRACTIONS["wall-climbing"].shortPrice,
+      description: ATTRACTIONS["wall-climbing"].description,
+      requirements: ATTRACTIONS["wall-climbing"].requirements,
+      safetyBullets: ATTRACTIONS["wall-climbing"].safetyBullets,
+      operatingHours: ATTRACTIONS["wall-climbing"].operatingHours,
+      priceSummary: ATTRACTIONS["wall-climbing"].priceSummary,
+    },
+    "adventure-ropes": {
+      category: ATTRACTIONS["adventure-ropes"].category,
+      shortHours: ATTRACTIONS["adventure-ropes"].shortHours,
+      shortPrice: ATTRACTIONS["adventure-ropes"].shortPrice,
+      description: ATTRACTIONS["adventure-ropes"].description,
+      requirements: ATTRACTIONS["adventure-ropes"].requirements,
+      safetyBullets: ATTRACTIONS["adventure-ropes"].safetyBullets,
+      operatingHours: ATTRACTIONS["adventure-ropes"].operatingHours,
+      priceTiers: ATTRACTIONS["adventure-ropes"].priceTiers,
+    },
+  },
+  id: {
+    "sqp-express": {
+      category: "Wahana • Aktivitas Keluarga",
+      shortHours: "08:00 - 17:00, 08:00 - 18:00",
+      shortPrice: "RP50.000 - RP65.000",
+      collapsedDescription:
+        "Nikmati petualangan seru bersama keluarga dengan SQP Express! Kereta mini klasik ini siap mengajak kamu berkeliling ",
+      description:
+        "Nikmati petualangan seru bersama keluarga dengan SQP Express! Kereta mini klasik ini siap mengajak kamu berkeliling area taman yang asri dan penuh petualangan seru. Duduk santai, nikmati pemandangan hijau di sepanjang jalur, dan rasakan pengalaman naik kereta yang menyenangkan untuk anak-anak maupun orang dewasa.",
+      requirements: [
+        {
+          icon: "/assets/visitor/icon-steam-train.svg",
+          label: "Tipe Wahana",
+          value: "Kereta Mini",
+        },
+        {
+          icon: "/assets/visitor/icon-clock-orange.svg",
+          label: "Durasi",
+          value: "1 putaran (1x naik per tiket)",
+        },
+        {
+          icon: "/assets/visitor/icon-parent-child.svg",
+          label: "Keamanan Anak",
+          value:
+            "Anak di bawah usia 10 tahun dan tinggi di bawah 120 cm wajib didampingi orang dewasa",
+        },
+        {
+          icon: "/assets/visitor/icon-weight.svg",
+          label: "Berat Maksimum",
+          value: "90 kg",
+        },
+      ],
+      safetyBullets: [
+        "Anak berkebutuhan khusus wajib didampingi orang dewasa",
+        "Ibu hamil serta pengunjung dengan hipertensi atau gangguan jantung tidak disarankan untuk naik",
+      ],
+      operatingHours: [
+        { label: "Hari Kerja:", value: "08:00 - 17:00" },
+        { label: "Akhir Pekan & Libur:", value: "08:00 - 18:00" },
+      ],
+      priceSummary: "RP50.000 - RP65.000",
+    },
+    "wall-climbing": {
+      category: "Petualangan • Aktivitas Olahraga",
+      shortHours: "08:00 - 11:00 | 16:00 - 18:00...",
+      shortPrice: "Gratis",
+      description:
+        "Tantang kekuatan dan staminamu saat memanjat. Perlengkapan keselamatan dan alat pelindung disediakan untuk pengalaman panjat tebing yang aman dan seru di Scientia Square Park.",
+      requirements: [
+        {
+          icon: "/assets/visitor/icon-users-orange.svg",
+          label: "Semua Usia",
+        },
+        {
+          icon: "/assets/visitor/icon-user-orange.svg",
+          label: "Kapasitas maksimum:",
+          value: "1 orang",
+        },
+        {
+          icon: "/assets/visitor/icon-medical-kit.svg",
+          label: "Wajib menggunakan perlengkapan pelindung lengkap",
+        },
+      ],
+      safetyBullets: [],
+      operatingHours: [
+        { label: "Hari Kerja:", value: "08:00 - 11:00 | 16:00 - 18:00" },
+        { label: "Akhir Pekan & Libur:", value: "08:00 - 11:00 | 15:00 - 19:00" },
+      ],
+      priceSummary: "Gratis",
+    },
+    "adventure-ropes": {
+      category: "Petualangan • Aktivitas Luar Ruang",
+      shortHours: "08:00 - 11:00 | 16:00 - 18:00...",
+      shortPrice: "RP25.000 - RP50.000",
+      description:
+        "Taklukkan tantangan tali dan rasakan sensasi meluncur di udara di Scientia Square Park. Nikmati rintangan high ropes dan Roll Glider dengan perlengkapan harness keselamatan yang lengkap.",
+      requirements: [
+        {
+          icon: "/assets/visitor/icon-roll-glider.svg",
+          label: "Roll Glider",
+          bullets: [
+            "Berat badan: 30 - 100 kg",
+            "Tinggi badan: 135 - 200 cm",
+            "Usia di bawah 65 tahun",
+          ],
+        },
+        {
+          icon: "/assets/visitor/icon-high-ropes.svg",
+          label: "High Ropes",
+          bullets: ["Tinggi minimum: 135 cm", "Berat maksimum: 120 kg"],
+        },
+        {
+          icon: "/assets/visitor/icon-kiddy-ropes.svg",
+          label: "Kiddy Ropes",
+          bullets: ["Tinggi minimum: 135 cm", "Berat maksimum: 120 kg"],
+        },
+      ],
+      safetyBullets: [
+        "Wahana Adventure Ropes tidak beroperasi saat hujan demi keamanan saat bermain",
+        "Gunakan alas kaki yang sesuai, ikat rambut panjang, serta lepas barang longgar dan perhiasan sebelum bermain",
+      ],
+      operatingHours: [
+        { label: "Hari Kerja:", value: "08:00 - 11:00 | 16:00 - 18:00" },
+        { label: "Akhir Pekan & Libur:", value: "08:00 - 11:00 | 15:00 - 19:00" },
+      ],
+      priceTiers: [
+        {
+          name: "Roll Glider:",
+          items: ["Hari Kerja Rp35.000", "Akhir Pekan/Libur Rp50.000"],
+        },
+        {
+          name: "Rope Course:",
+          items: ["Hari Kerja Rp25.000", "Akhir Pekan/Libur Rp40.000"],
+        },
+      ],
+    },
+  },
+};
+
+export function getLocalizedAttraction(
+  id: AttractionId,
+  lang: "en" | "id"
+): Attraction & { collapsedDescription?: string } {
+  const base = ATTRACTIONS[id];
+  const loc = ATTRACTION_I18N[lang][id];
+  return {
+    ...base,
+    ...loc,
+  };
+}
+
 export const INITIAL_TICKETS: VisitorTicket[] = [
   {
     id: "tkt-wall-climbing",
@@ -254,7 +445,7 @@ export const INITIAL_TICKETS: VisitorTicket[] = [
     attractionId: "wall-climbing",
     attractionName: "Wall Climbing",
     cardThumbImage: "/assets/visitor/ticket-wall-climbing.png",
-    myTicketsIllustration: "/assets/visitor/ticket-wall-climbing.png",
+    myTicketsIllustration: "/assets/visitor/illus-wall-climbing.png",
     myTicketsBg: "#E8EFD9",
     guestSummaryHome: "1 Person",
     guestSummaryMyTickets: "1 Ticket • 1 Guest",
@@ -281,7 +472,7 @@ export const INITIAL_TICKETS: VisitorTicket[] = [
     attractionId: "adventure-ropes",
     attractionName: "Adventure Ropes",
     cardThumbImage: "/assets/visitor/adventure-ropes.png",
-    myTicketsIllustration: "/assets/visitor/illus-ropes.svg",
+    myTicketsIllustration: "/assets/visitor/ropes-course-scene.png",
     myTicketsBg: "#DDE9A9",
     guestSummaryHome: "2 members",
     guestSummaryMyTickets: "1 Ticket • 2 Guest",
@@ -307,7 +498,7 @@ export const INITIAL_TICKETS: VisitorTicket[] = [
     orderRef: "SQP-261102160236150UA",
     attractionId: "sqp-express",
     attractionName: "SQP Express",
-    cardThumbImage: "/assets/visitor/ticket-sqp-express.png",
+    cardThumbImage: "/assets/visitor/sqp-express.png",
     myTicketsIllustration: "/assets/visitor/illus-train.png",
     myTicketsBg: "#FBE8A8",
     guestSummaryHome: "3 members",
@@ -337,7 +528,7 @@ export const INITIAL_HISTORY_TICKETS: VisitorTicket[] = [
     attractionId: "wall-climbing",
     attractionName: "Wall Climbing",
     cardThumbImage: "/assets/visitor/ticket-wall-climbing.png",
-    myTicketsIllustration: "/assets/visitor/ticket-wall-climbing.png",
+    myTicketsIllustration: "/assets/visitor/illus-wall-climbing.png",
     myTicketsBg: "#FFFFFF",
     guestSummaryHome: "1 Person",
     guestSummaryMyTickets: "1 Ticket • 1 Guest",
@@ -359,7 +550,7 @@ export const INITIAL_HISTORY_TICKETS: VisitorTicket[] = [
     attractionId: "adventure-ropes",
     attractionName: "Adventure Ropes",
     cardThumbImage: "/assets/visitor/adventure-ropes.png",
-    myTicketsIllustration: "/assets/visitor/illus-ropes.svg",
+    myTicketsIllustration: "/assets/visitor/ropes-course-scene.png",
     myTicketsBg: "#FFFFFF",
     guestSummaryHome: "3 Guests",
     guestSummaryMyTickets: "1 Ticket • 3 Guest",
@@ -380,7 +571,7 @@ export const INITIAL_HISTORY_TICKETS: VisitorTicket[] = [
     receiptId: "SQP261025101102",
     attractionId: "sqp-express",
     attractionName: "SQP Express",
-    cardThumbImage: "/assets/visitor/ticket-sqp-express.png",
+    cardThumbImage: "/assets/visitor/sqp-express.png",
     myTicketsIllustration: "/assets/visitor/illus-train.png",
     myTicketsBg: "#FFFFFF",
     guestSummaryHome: "5 Passengers",
@@ -408,6 +599,7 @@ export const SAMPLE_RECEIPT_PRESETS: SampleReceiptPreset[] = [
     receiptId: "SQP261102103019",
     orderRef: "SQP-261102160236150UA",
     title: "Kiosk Mini Train (3x Promo Weekday)",
+    titleId: "Kiosk Mini Train (3x Promo Hari Kerja)",
     imageUrl: "/assets/receipts/receipt-minitrain-1.jpeg",
     timestamp: "02/11/2026 16:02:36",
     kiosk: "kiosk1 • Kiosk Mini Train",
@@ -446,6 +638,7 @@ export const SAMPLE_RECEIPT_PRESETS: SampleReceiptPreset[] = [
     receiptId: "SQP261101102913",
     orderRef: "SQP-261101161624942IF",
     title: "Kiosk Adventure Ropes (2x Roll Glider)",
+    titleId: "Kiosk Adventure Ropes (2x Roll Glider)",
     imageUrl: "/assets/receipts/receipt-adventure-ropes.jpeg",
     timestamp: "01/11/2026 16:16:24",
     kiosk: "kiosk1 • Kiosk Adventure ropes",
@@ -484,6 +677,7 @@ export const SAMPLE_RECEIPT_PRESETS: SampleReceiptPreset[] = [
     receiptId: "SQP261102103019 + SQP261102103018",
     orderRef: "SQP-261102160236150UA & SQP-261102160210691ZQ",
     title: "Dual Receipts: Mini Train (3x & 2x)",
+    titleId: "Struk Ganda: Mini Train (3x & 2x)",
     imageUrl: "/assets/receipts/receipt-dual-minitrain.jpeg",
     timestamp: "02/11/2026 16:02:36 & 16:02:10",
     kiosk: "kiosk1 • Kiosk Mini Train (2 Receipts)",

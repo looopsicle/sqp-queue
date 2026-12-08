@@ -331,7 +331,7 @@ export function parseRawSqpReceiptOcrText(
     imageUrl: "",
     timestamp,
     kiosk,
-    paymentMethod: /QRIS/i.test(normalized) ? "QRIS Dinamis" : "QRIS Dinamis",
+    paymentMethod: "QRIS Dinamis",
     totalAmount: totalMatch ? `Rp ${totalMatch[1]}` : items[0].subtotal,
     taxAmount: taxMatch ? `Rp ${taxMatch[1]}` : "Rp 10.909",
     rawReceiptText: normalized.trim(),
@@ -345,8 +345,10 @@ export function parseRawSqpReceiptOcrText(
  */
 export function buildTicketsFromReceipt(
   preset: SampleReceiptPreset,
-  holderDisplayName: string
+  holderDisplayName: string,
+  lang: "en" | "id" = "en"
 ): VisitorTicket[] {
+  const isId = lang === "id";
   const queuePrefixes: Record<
     AttractionId,
     { pos: string; nodes: string[]; time: string }
@@ -372,25 +374,40 @@ export function buildTicketsFromReceipt(
   const datePart = preset.timestamp.split(" ")[0] || "02/11/2026";
   const timePart = (preset.timestamp.split(" ")[1] || "16:02").slice(0, 5);
   const [dd, mm, yyyy] = datePart.split("/");
-  const monthNames = [
-    "jan",
-    "feb",
-    "mar",
-    "apr",
-    "may",
-    "jun",
-    "jul",
-    "aug",
-    "sep",
-    "oct",
-    "nov",
-    "dec",
-  ];
+  const monthNames = isId
+    ? [
+        "jan",
+        "feb",
+        "mar",
+        "apr",
+        "mei",
+        "jun",
+        "jul",
+        "agu",
+        "sep",
+        "okt",
+        "nov",
+        "des",
+      ]
+    : [
+        "jan",
+        "feb",
+        "mar",
+        "apr",
+        "may",
+        "jun",
+        "jul",
+        "aug",
+        "sep",
+        "oct",
+        "nov",
+        "dec",
+      ];
   const monthStr =
     monthNames[(parseInt(mm || "11", 10) || 11) - 1] || "nov";
-  const formattedValidDate = `valid on ${dd || "02"} ${monthStr} ${
-    yyyy || "2026"
-  }`;
+  const formattedValidDate = isId
+    ? `berlaku ${dd || "02"} ${monthStr} ${yyyy || "2026"}`
+    : `valid on ${dd || "02"} ${monthStr} ${yyyy || "2026"}`;
 
   return preset.items.map((item, idx) => {
     const attr = ATTRACTIONS[item.attractionId];
@@ -399,10 +416,24 @@ export function buildTicketsFromReceipt(
     const itemOrderNumber = item.orderNumberOverride || preset.receiptId;
     const itemOrderRef = item.orderRefOverride || preset.orderRef;
 
-    const guestSummaryHome =
-      item.qty === 1 ? "1 Person" : `${item.qty} members`;
-    const guestSummaryMyTickets = `1 Ticket • ${item.qty} ${item.unitLabel}`;
-    const membersLabel = `${item.qty} ${item.qty === 1 ? "Member" : "Members"}`;
+    const guestSummaryHome = isId
+      ? item.qty === 1
+        ? "1 Orang"
+        : `${item.qty} anggota`
+      : item.qty === 1
+      ? "1 Person"
+      : `${item.qty} members`;
+    const localizedUnitLabel = isId
+      ? /passenger/i.test(item.unitLabel)
+        ? "Penumpang"
+        : "Pengunjung"
+      : item.unitLabel;
+    const guestSummaryMyTickets = isId
+      ? `1 Tiket • ${item.qty} ${localizedUnitLabel}`
+      : `1 Ticket • ${item.qty} ${localizedUnitLabel}`;
+    const membersLabel = isId
+      ? `${item.qty} Anggota`
+      : `${item.qty} ${item.qty === 1 ? "Member" : "Members"}`;
 
     return {
       id: `tkt-${itemOrderNumber.toLowerCase()}-${item.attractionId}-${idx}`,
@@ -414,7 +445,7 @@ export function buildTicketsFromReceipt(
         item.attractionId === "wall-climbing"
           ? "/assets/visitor/ticket-wall-climbing.png"
           : item.attractionId === "sqp-express"
-          ? "/assets/visitor/ticket-sqp-express.png"
+          ? "/assets/visitor/sqp-express.png"
           : "/assets/visitor/adventure-ropes.png",
       myTicketsIllustration: attr.ticketIllustration,
       myTicketsBg: attr.ticketCardBg,
@@ -424,7 +455,27 @@ export function buildTicketsFromReceipt(
       membersLabel,
       validDateLine1: formattedValidDate,
       validDateLine2: "08.00 - 18.00",
-      includes: isExpress
+      includes: isId
+        ? isExpress
+          ? [
+              `${item.qty} penumpang (${item.name})`,
+              "1x Naik Kereta per Penumpang",
+              "1 Perjalanan Pulang-Pergi sesuai Rute",
+              `Ref Pesanan: ${itemOrderRef}`,
+            ]
+          : item.attractionId === "adventure-ropes"
+          ? [
+              `${item.qty} peserta (${item.name})`,
+              "Akses High Ropes / Roll Glider",
+              "Termasuk perlengkapan pelindung lengkap",
+              `Ref Pesanan: ${itemOrderRef}`,
+            ]
+          : [
+              `Tiket masuk ${item.qty} pemanjat`,
+              "Sewa harness keselamatan & helm lengkap",
+              `Ref Pesanan: ${itemOrderRef}`,
+            ]
+        : isExpress
         ? [
             `${item.qty} passengers (${item.name})`,
             "1x Train Ride per Passenger",
@@ -468,16 +519,20 @@ export async function scanReceiptWithBrowserVlm(options: {
     signature: number[];
   };
   holderDisplayName: string;
+  lang?: "en" | "id";
   onStep?: (stepLabel: string) => void;
 }): Promise<VlmReceiptScanResult> {
   const caps = detectBrowserVlmCapabilities();
   const startTime = performance.now();
+  const isId = options.lang === "id";
 
   let resolvedPreset: SampleReceiptPreset | null = options.preset || null;
 
   if (options.uploadedImage) {
     options.onStep?.(
-      "Analyzing receipt image visual layout & luminance patches..."
+      isId
+        ? "Menganalisis tata letak visual & luminansi gambar struk..."
+        : "Analyzing receipt image visual layout & luminance patches..."
     );
     await new Promise((r) => setTimeout(r, 260));
 
@@ -489,14 +544,18 @@ export async function scanReceiptWithBrowserVlm(options: {
 
     if (matchedByVision) {
       options.onStep?.(
-        `Detected SQP Park receipt (${matchedByVision.kiosk}) • Extracting Order Number & items...`
+        isId
+          ? `Struk SQP Park terdeteksi (${matchedByVision.kiosk}) • Mengekstrak Nomor Pesanan & item...`
+          : `Detected SQP Park receipt (${matchedByVision.kiosk}) • Extracting Order Number & items...`
       );
       await new Promise((r) => setTimeout(r, 340));
       resolvedPreset = matchedByVision;
     } else {
       // Step 2: Run real live Tesseract.js WebAssembly OCR in the browser
       options.onStep?.(
-        "Running in-browser WebAssembly OCR (Tesseract.js) on uploaded receipt..."
+        isId
+          ? "Menjalankan OCR WebAssembly di browser (Tesseract.js)..."
+          : "Running in-browser WebAssembly OCR (Tesseract.js) on uploaded receipt..."
       );
       try {
         const Tesseract = await import("tesseract.js");
@@ -506,9 +565,13 @@ export async function scanReceiptWithBrowserVlm(options: {
           logger: (m) => {
             if (m.status === "recognizing text") {
               options.onStep?.(
-                `OCR Scanning receipt text... ${Math.round(
-                  (m.progress || 0) * 100
-                )}%`
+                isId
+                  ? `Memindai teks struk OCR... ${Math.round(
+                      (m.progress || 0) * 100
+                    )}%`
+                  : `OCR Scanning receipt text... ${Math.round(
+                      (m.progress || 0) * 100
+                    )}%`
               );
             }
           },
@@ -529,7 +592,8 @@ export async function scanReceiptWithBrowserVlm(options: {
 
   const tickets = buildTicketsFromReceipt(
     resolvedPreset,
-    options.holderDisplayName
+    options.holderDisplayName,
+    options.lang ?? "en"
   );
   const elapsed = Math.round(performance.now() - startTime);
 

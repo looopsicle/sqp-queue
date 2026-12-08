@@ -1,5 +1,6 @@
 @import "tailwindcss";
 
+/* SQP Queue Visitor & Worker global theme tokens */
 :root {
   /* Scientia Square Park Brand Palette (Figma Design Foundations 429:520) */
   --sqp-park-green: #4D8B45;
@@ -7,6 +8,7 @@
   --sqp-sunshine-yellow: #F2C94C;
   --sqp-soft-sage: #E8EFD9;
   --sqp-warm-cream: #FFF4DC;
+  --sqp-profile-cream: #FFF9EC;
   --sqp-deep-forest: #263B29;
   --sqp-warm-grey: #6B665C;
   --sqp-cloud-white: #FFFFFF;
@@ -15,7 +17,7 @@
   --font-open-sans: "Open Sans", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --font-inter: "Inter", "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
 
-  --background: #FFF4DC;
+  --background: #FFFFFF;
   --foreground: #263B29;
 }
 
@@ -27,6 +29,7 @@
   --color-sunshine-yellow: #F2C94C;
   --color-soft-sage: #E8EFD9;
   --color-warm-cream: #FFF4DC;
+  --color-profile-cream: #FFF9EC;
   --color-deep-forest: #263B29;
   --color-warm-grey: #6B665C;
   --color-adventure-orange: #F28C28;
@@ -37,4 +40,253 @@ body {
   background: var(--background);
   color: var(--foreground);
   font-family: var(--font-open-sans), Arial, Helvetica, sans-serif;
+}
+
+/* Home horizontal ticket carousel (scroll-snap + inline-only overscroll containment) */
+.sqp-ticket-carousel-track {
+  display: flex;
+  gap: 0.875rem;
+  overflow-x: auto;
+  scroll-snap-type: x mandatory;
+  overscroll-behavior-x: contain;
+  touch-action: manipulation;
+  scrollbar-width: none;
+  padding-bottom: 0.5rem;
+}
+
+.sqp-ticket-carousel-track::-webkit-scrollbar {
+  display: none;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sqp-ticket-carousel-track {
+    scroll-behavior: smooth;
+  }
+}
+
+.sqp-ticket-carousel-slide {
+  flex: 0 0 198px;
+  scroll-snap-align: start;
+}
+
+@media (min-width: 640px) {
+  .sqp-ticket-carousel-slide {
+    flex: 0 0 232px;
+  }
+}
+
+/* Accessible visually hidden helper (canonical clip-path recipe) */
+.visually-hidden {
+  position: absolute;
+  clip-path: inset(50%);
+  overflow: hidden;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  white-space: nowrap;
+}
+
+/* Native <dialog> base reset inside @layer base so Tailwind utilities override cleanly */
+@layer base {
+  dialog.sqp-modal-dialog {
+    margin: auto;
+    padding: 0;
+    border: 0;
+    background: transparent;
+    color: inherit;
+    max-width: calc(100vw - 2rem);
+    max-height: calc(100dvh - 2rem);
+    overflow: auto;
+  }
+}
+
+/* Top-layer scroll containment and entry/exit transitions (top-level/unscoped) */
+dialog.sqp-modal-dialog:modal {
+  overscroll-behavior: contain;
+}
+
+dialog.sqp-modal-dialog {
+  opacity: 0;
+  transition-property: opacity, transform, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.sqp-modal-dialog {
+    transform: scale(0.94);
+  }
+}
+
+dialog.sqp-modal-dialog::backdrop {
+  overflow: hidden;
+  overscroll-behavior: contain;
+  background-color: rgb(0 0 0 / 0);
+  backdrop-filter: blur(0px);
+  transition-property: background-color, backdrop-filter, display, overlay;
+  transition-duration: 0.24s;
+  transition-timing-function: ease-out;
+  transition-behavior: allow-discrete;
+}
+
+dialog.sqp-modal-dialog[open]:where(:not([data-closing])) {
+  opacity: 1;
+}
+
+@starting-style {
+  dialog.sqp-modal-dialog[open]:where(:not([data-closing])) {
+    opacity: 0;
+  }
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  dialog.sqp-modal-dialog[open]:where(:not([data-closing])) {
+    transform: scale(1);
+  }
+
+  @starting-style {
+    dialog.sqp-modal-dialog[open]:where(:not([data-closing])) {
+      transform: scale(0.94);
+    }
+  }
+}
+
+dialog.sqp-modal-dialog[open]:where(:not([data-closing]))::backdrop {
+  background-color: rgb(0 0 0 / 0.55);
+  backdrop-filter: blur(4px);
+}
+
+dialog.sqp-modal-dialog[data-backdrop="dark"][open]:where(:not([data-closing]))::backdrop {
+  background-color: rgb(0 0 0 / 0.6);
+}
+
+@starting-style {
+  dialog.sqp-modal-dialog[open]:where(:not([data-closing]))::backdrop {
+    background-color: rgb(0 0 0 / 0);
+    backdrop-filter: blur(0px);
+  }
+
+  dialog.sqp-modal-dialog[data-backdrop="dark"][open]:where(:not([data-closing]))::backdrop {
+    background-color: rgb(0 0 0 / 0);
+    backdrop-filter: blur(0px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  dialog.sqp-modal-dialog,
+  dialog.sqp-modal-dialog::backdrop {
+    transition-duration: 0.1s;
+  }
+}
+
+/* Modern Web Guidance: Responsive data table with sticky header and @container stacked mobile cards */
+.sqp-table-wrapper {
+  overflow: auto;
+  max-inline-size: 100%;
+  container-type: inline-size;
+}
+
+.sqp-table-wrapper table {
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.sqp-table-wrapper thead {
+  position: sticky;
+  inset-block-start: 0;
+  z-index: 1;
+}
+
+@container (width < 640px) {
+  .sqp-table-wrapper table,
+  .sqp-table-wrapper thead,
+  .sqp-table-wrapper tbody,
+  .sqp-table-wrapper tr,
+  .sqp-table-wrapper th,
+  .sqp-table-wrapper td {
+    display: block;
+  }
+
+  .sqp-table-wrapper thead {
+    display: none;
+  }
+
+  .sqp-table-wrapper tbody tr {
+    margin-block-end: 0.75rem;
+    border: 1px solid #E4E8EE;
+    border-radius: 0.75rem;
+    padding: 0.5rem 0.75rem;
+    background: #FFFFFF;
+  }
+
+  .sqp-table-wrapper tbody td {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 0.75rem;
+    border: 0;
+    padding: 0.375rem 0.25rem;
+    text-align: right;
+  }
+
+  .sqp-table-wrapper tbody td[data-label]::before {
+    content: attr(data-label) ": ";
+    font-weight: 700;
+    font-size: 0.75rem;
+    color: #5B6B82;
+    text-align: left;
+    flex-shrink: 0;
+  }
+}
+
+/* Modern Web Guidance: Validate input after interaction (:user-invalid / :user-valid + fallback) */
+.sqp-field-input:is(:user-invalid, .user-invalid-fallback) {
+  border-color: #DC2626;
+  background-color: #FEF2F2;
+}
+
+.sqp-field-input:is(:user-valid, .user-valid-fallback) {
+  border-color: #4D8B45;
+}
+
+.sqp-field-error {
+  display: none;
+  color: #DC2626;
+  font-size: 0.75rem;
+  font-weight: 600;
+  margin-top: 0.25rem;
+}
+
+.sqp-field-input:is(:user-invalid, .user-invalid-fallback) ~ .sqp-field-error {
+  display: block;
+}
+
+/* Modern Web Guidance: Accessible tabs non-color-only active underline */
+.sqp-tab {
+  position: relative;
+}
+
+.sqp-tab[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 0;
+  border-block-end: 3px solid #4D8B45;
+}
+
+/* iPhone / touch device ergonomics: safe-area bottom inset & >=16px inputs to prevent iOS Safari auto-zoom */
+@layer base {
+  body {
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
+@media (hover: none) and (pointer: coarse) {
+  input:not([type="checkbox"]):not([type="radio"]),
+  select,
+  textarea {
+    font-size: max(1rem, 16px);
+  }
 }
