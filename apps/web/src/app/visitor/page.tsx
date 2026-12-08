@@ -199,8 +199,7 @@ export default function VisitorPortalApp() {
     tickets[0] ||
     historyTickets[0];
 
-  const isMultiColumnLayout =
-    device.category === "desktop" || device.category === "tablet";
+  const isMultiColumnLayout = false;
 
   // Navigation Helpers
   const openAttractionDetail = (attractionId: AttractionId) => {
@@ -278,20 +277,6 @@ export default function VisitorPortalApp() {
       `Joined virtual queue for ${tkt?.attractionName ?? "Attraction"}! Position: ${
         tkt?.queuePosition ?? "B2N10"
       }`
-    );
-  };
-
-  const handleToggleQueueStateForDemo = (ticketId: string) => {
-    setTickets((prev) =>
-      prev.map((t) =>
-        t.id === ticketId
-          ? {
-              ...t,
-              queueStatus:
-                t.queueStatus === "in_queue" ? "not_joined" : "in_queue",
-            }
-          : t
-      )
     );
   };
 
@@ -405,19 +390,12 @@ export default function VisitorPortalApp() {
     );
   };
 
-  const bottomNavTab: "home" | "tickets" | "profile" =
-    activeScreen === "tickets"
-      ? "tickets"
-      : activeScreen === "profile"
-      ? "profile"
-      : "home";
-
   // ============================================================================
   // 0. LOGIN / WELCOME PREVIEW SCREEN (Google OAuth Preview + Guest without ID)
   // ============================================================================
   const renderLoginScreen = () => (
-    <div className="w-full pb-28 max-w-md mx-auto">
-      <div className="relative w-full overflow-hidden md:rounded-[32px] bg-[#FFFFFF] md:shadow-[0_12px_36px_rgba(38,59,41,0.16)] md:border md:border-[#E8EFD9] md:mt-4">
+    <div className="min-h-screen w-full max-w-[402px] mx-auto bg-white pb-8">
+      <div className="relative w-full overflow-hidden bg-white">
         {/* Top Park Photo */}
         <div className="relative h-[300px] w-full overflow-hidden">
           <img
@@ -538,301 +516,175 @@ export default function VisitorPortalApp() {
   );
 
   // ============================================================================
-  // 1. HOME SCREEN (Exact Figma Node 28:3584 / steps/123/media_0.png)
+  // 1. HOME SCREEN — Figma visitor home layout
   // ============================================================================
   const renderHomeScreen = () => (
-    <div className="w-full pb-28">
-      {/* Hero Banner with Top-Left Text & Bottom Convex Cream Curve */}
-      <div className="relative w-full overflow-hidden lg:rounded-t-[32px] lg:mt-4">
-        <div
-          className={`relative w-full ${
-            isMultiColumnLayout ? "h-[300px] md:h-[340px]" : "h-[268px]"
-          }`}
+    <div className="w-full bg-white pb-8">
+      {/* Hero */}
+      <section className="relative h-[270px] w-full overflow-hidden">
+        <img
+          src="/assets/visitor/hero-bg.png"
+          alt="Scientia Square Park"
+          className="h-full w-full object-cover object-center"
+        />
+        <div className="absolute inset-0 bg-gradient-to-b from-black/30 via-transparent to-black/10" />
+
+        <div className="absolute left-6 top-[58px] right-20 z-10 text-white">
+          <h1 className="text-[27px] font-bold leading-[1.12] tracking-tight drop-shadow">
+            Let&apos;s Explore SQP!
+          </h1>
+          <p className="mt-1 text-[15px] font-medium leading-[1.3] drop-shadow">
+            Discover fun, nature,
+            <br />
+            and adventure
+          </p>
+        </div>
+
+        {/* Profile shortcut shown in the Figma hero */}
+        <button
+          type="button"
+          onClick={() => {
+            setProfileSubView("main");
+            setActiveScreen("profile");
+          }}
+          aria-label="Open profile"
+          className="absolute right-6 top-[54px] z-20 grid h-9 w-9 place-items-center rounded-full bg-white shadow-sm transition-transform active:scale-95"
         >
           <img
-            src="/assets/visitor/hero-bg.png"
-            alt="Scientia Square Park"
-            className="w-full h-full object-cover"
+            src="/assets/visitor/nav-profile.svg"
+            alt=""
+            className="h-6 w-6"
           />
-          <div className="absolute inset-0 bg-gradient-to-b from-black/35 via-transparent to-black/15" />
+        </button>
 
-          {/* Exact Top-Left Hero Text Placement (matches steps/123/media_0.png) */}
-          <div className="absolute top-8 left-6 md:top-10 md:left-8 right-6 text-white z-10">
-            <h1 className="font-extrabold text-[28px] md:text-[36px] leading-[1.12] tracking-tight drop-shadow-[0_2px_6px_rgba(0,0,0,0.4)]">
-              Let&apos;s Explore SQP!
-            </h1>
-            <p className="font-medium text-[16px] md:text-[18px] text-white/95 leading-[1.28] mt-1.5 drop-shadow-[0_1px_4px_rgba(0,0,0,0.45)]">
-              Discover fun, nature,
-              <br />
-              and adventure
-            </p>
-          </div>
+        <div className="absolute -bottom-8 left-[-10%] right-[-10%] z-10 h-16 rounded-t-[50%] bg-white" />
+      </section>
 
-          {/* Smooth Convex Cream Arch at Bottom of Hero Image (matches steps/123/media_0.png) */}
-          <div className="absolute -bottom-7 left-[-10%] right-[-10%] h-14 bg-[#FFFFFF] rounded-t-[50%] z-10" />
-        </div>
-      </div>
-
-      {/* Live Wait Time Strip (Exact Figma layout: top-left icon, title, bottom #E8EFD9 pill) */}
-      <section className="relative z-20 -mt-1 px-5 lg:px-0">
-        <div className="flex items-center justify-between mb-2.5">
-          <h2 className="font-bold text-[15px] md:text-[16px] text-[#1E1E1E]">
-            Live Wait Time Strip
-          </h2>
+      {/* Your tickets — horizontal card rail */}
+      <section className="relative z-20 mt-[-2px]">
+        <div className="mb-4 flex items-center justify-between px-[27px]">
           <button
             type="button"
-            onClick={() => setShowReceiptScannerModal(true)}
-            className="inline-flex items-center gap-1.5 bg-[#E8EFD9] hover:bg-[#dce7c6] text-[#4D8B45] font-bold text-[11px] px-3 py-1 rounded-full transition-colors cursor-pointer"
+            onClick={() => {
+              setTicketsTab("my-tickets");
+              setActiveScreen("tickets");
+            }}
+            className="text-[13px] font-bold text-black"
           >
-            <span>📷 Scan Receipt</span>
+            Your Ticket
           </button>
         </div>
 
-        <div className="grid grid-cols-3 gap-2.5 md:gap-4">
-          {(
-            [
-              {
-                id: "sqp-express" as AttractionId,
-                iconType: "train",
-              },
-              {
-                id: "wall-climbing" as AttractionId,
-                iconType: "climber",
-              },
-              {
-                id: "adventure-ropes" as AttractionId,
-                iconType: "ropes",
-              },
-            ] as const
-          ).map((item) => {
-            const attr = ATTRACTIONS[item.id];
-            return (
+        {tickets.length === 0 ? (
+          <div className="mx-5 rounded-[18px] bg-[#E8EFD9] px-5 py-6 text-center">
+            <p className="text-[15px] font-bold text-[#263B29]">
+              No active tickets yet
+            </p>
+            <p className="mt-1 text-[12px] text-[#666666]">
+              Explore the attractions and claim your ticket.
+            </p>
+          </div>
+        ) : (
+          <div className="flex gap-4 overflow-x-auto px-[19px] pb-2 [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
+            {tickets.map((tkt) => (
               <button
-                key={item.id}
+                key={tkt.id}
                 type="button"
-                onClick={() => openAttractionDetail(item.id)}
-                className="bg-[#F2C94C] hover:bg-[#eab92d] active:scale-[0.99] transition-all rounded-[14px] p-2.5 md:p-3.5 flex flex-col justify-between text-left cursor-pointer shadow-xs"
+                onClick={() => openTicketQueueView(tkt.id)}
+                className="w-[216px] shrink-0 overflow-hidden rounded-[17px] bg-[#E8EFD9] text-left transition-transform active:scale-[0.99]"
               >
-                {/* Top-left Green Icon */}
-                <div className="w-5 h-5 text-[#4D8B45] flex items-center justify-center mb-1">
-                  {item.iconType === "train" && (
-                    <img
-                      src="/assets/visitor/icon-train.svg"
-                      alt=""
-                      className="w-[18px] h-[18px] object-contain"
-                    />
-                  )}
-                  {item.iconType === "climber" && (
-                    <svg
-                      className="w-[18px] h-[18px] text-[#4D8B45]"
-                      viewBox="0 0 24 24"
-                      fill="currentColor"
-                    >
-                      <path d="M13.5 5.5c1.1 0 2-.9 2-2s-.9-2-2-2-2 .9-2 2 .9 2 2 2zM9.8 8.9L7 23h2.1l1.8-8 2.1 2v6h2v-7.5l-2.1-2 .6-3C14.8 12 16.8 13 19 13v-2c-1.9 0-3.5-1-4.3-2.4l-1-1.6c-.4-.6-1-1-1.7-1-.3 0-.5.1-.8.1L6 8.3V13h2V9.6l1.8-.7" />
-                    </svg>
-                  )}
-                  {item.iconType === "ropes" && (
-                    <svg
-                      className="w-[18px] h-[18px] text-[#4D8B45]"
-                      viewBox="0 0 24 24"
-                      fill="none"
-                      stroke="currentColor"
-                      strokeWidth={2.2}
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M4 6v12M20 6v12M4 9h16M4 15h16M8 9v6M12 9v6M16 9v6"
-                      />
-                    </svg>
+                <div className="relative h-[199px] w-full overflow-hidden">
+                  <img
+                    src={tkt.cardThumbImage}
+                    alt={tkt.attractionName}
+                    className="h-full w-full object-cover"
+                  />
+                  {tkt.queueStatus === "in_queue" && (
+                    <span className="absolute right-2 top-2 rounded-full bg-[#F2C94C] px-2.5 py-1 text-[10px] font-bold text-[#263B29]">
+                      {tkt.queuePosition}
+                    </span>
                   )}
                 </div>
-
-                {/* Middle Bold Attraction Name */}
-                <p className="font-bold text-[12px] md:text-[14px] text-[#263B29] leading-tight truncate">
-                  {attr.name}
-                </p>
-
-                {/* Bottom Soft Sage Pill: "10 min wait • operational" */}
-                <div className="mt-1.5 bg-[#E8EFD9] rounded-full px-2 py-0.5 w-full text-center">
-                  <p className="text-[9px] md:text-[11px] font-semibold text-[#263B29] truncate">
-                    {attr.stripWaitLabel}
+                <div className="px-[17px] pb-5 pt-4">
+                  <h3 className="truncate text-[15px] font-bold leading-tight text-[#263B29]">
+                    {tkt.attractionName}
+                  </h3>
+                  <p className="mt-1 text-[11px] text-[#53624F]">
+                    {tkt.guestSummaryHome}
                   </p>
+                  <span className="mt-3 inline-flex rounded-full bg-[#4D8B45] px-4 py-2 text-[10px] font-semibold text-white">
+                    View Ticket
+                  </span>
+                </div>
+              </button>
+            ))}
+          </div>
+        )}
+      </section>
+
+      {/* Explore attractions */}
+      <section className="mt-7 px-[27px]">
+        <h2 className="mb-5 text-[13px] font-bold text-black">
+          Explore Attractions
+        </h2>
+
+        <div className="space-y-5">
+          {(
+            ["sqp-express", "adventure-ropes", "wall-climbing"] as AttractionId[]
+          ).map((attrId) => {
+            const attr = ATTRACTIONS[attrId];
+
+            return (
+              <button
+                key={attr.id}
+                type="button"
+                onClick={() => openAttractionDetail(attr.id)}
+                className="group relative block h-[207px] w-full overflow-hidden rounded-[19px] border-[3px] border-[#E8EFD9] bg-[#E8EFD9] text-left"
+              >
+                <img
+                  src={attr.cardImage}
+                  alt={attr.name}
+                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.02]"
+                />
+
+                <span className="absolute right-1.5 top-1.5 max-w-[150px] truncate rounded-full bg-white px-2.5 py-1 text-[9px] font-medium text-[#263B29] shadow-sm">
+                  {attr.stripWaitLabel}
+                </span>
+
+                <div className="absolute bottom-0 left-0 right-0 flex min-h-[79px] items-center justify-between gap-2 rounded-t-[16px] bg-white px-3.5 py-2.5 shadow-sm">
+                  <div className="min-w-0 flex-1">
+                    <h3 className="truncate text-[14px] font-bold leading-tight text-[#263B29]">
+                      {attr.name}
+                    </h3>
+                    <div className="mt-1.5 space-y-1 text-[10px] text-[#53624F]">
+                      <div className="flex items-center gap-1.5">
+                        <img
+                          src="/assets/visitor/icon-clock.svg"
+                          alt=""
+                          className="h-3 w-3"
+                        />
+                        <span className="truncate">{attr.shortHours}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <img
+                          src="/assets/visitor/icon-price-tag.svg"
+                          alt=""
+                          className="h-3 w-3"
+                        />
+                        <span className="truncate">{attr.shortPrice}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <span className="shrink-0 rounded-full bg-[#4D8B45] px-3.5 py-2 text-[10px] font-medium text-white">
+                    View detail
+                  </span>
                 </div>
               </button>
             );
           })}
         </div>
       </section>
-
-      {/* Main Content Layout: Automatically 1-column on Mobile, 2-column on Tablet/Desktop */}
-      <div
-        className={`mt-6 px-5 lg:px-0 ${
-          isMultiColumnLayout
-            ? "grid grid-cols-1 md:grid-cols-12 gap-8 items-start"
-            : "space-y-6"
-        }`}
-      >
-        {/* Left / Top Column: Your Ticket Section */}
-        <section className={isMultiColumnLayout ? "md:col-span-5" : ""}>
-          <div className="flex items-center justify-between mb-3">
-            <h2 className="font-bold text-[16px] md:text-[18px] text-[#1E1E1E]">
-              Your Ticket
-            </h2>
-            <button
-              type="button"
-              onClick={() => {
-                setTicketsTab("my-tickets");
-                setActiveScreen("tickets");
-              }}
-              className="text-[12px] font-bold text-[#4D8B45] hover:underline cursor-pointer"
-            >
-              See All ({tickets.length})
-            </button>
-          </div>
-
-          {tickets.length === 0 ? (
-            <div className="bg-[#E8EFD9] rounded-[18px] p-5 text-center">
-              <p className="font-bold text-[15px] text-[#263B29]">
-                No active tickets
-              </p>
-              <p className="text-[12px] text-[#6B665C] mt-1">
-                Scan your park receipt or claim a ticket below.
-              </p>
-              <button
-                type="button"
-                onClick={() => setShowReceiptScannerModal(true)}
-                className="mt-3 bg-[#4D8B45] text-white font-bold text-[12px] px-4 py-2 rounded-full cursor-pointer"
-              >
-                Scan Receipt
-              </button>
-            </div>
-          ) : (
-            <div className="grid grid-cols-2 gap-4">
-              {tickets.slice(0, 2).map((tkt) => (
-                <div
-                  key={tkt.id}
-                  onClick={() => openTicketQueueView(tkt.id)}
-                  className="group relative bg-[#E8EFD9] rounded-t-[16px] pb-5 overflow-hidden cursor-pointer shadow-xs hover:shadow-md transition-all flex flex-col justify-between"
-                >
-                  <div>
-                    <div className="relative h-[148px] md:h-[164px] w-full rounded-[15px] overflow-hidden">
-                      <img
-                        src={tkt.cardThumbImage}
-                        alt={tkt.attractionName}
-                        className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                      />
-                      {tkt.queueStatus === "in_queue" && (
-                        <span className="absolute top-2 right-2 bg-[#F2C94C] text-[#263B29] font-extrabold text-[10px] px-2 py-0.5 rounded-full shadow-xs">
-                          {tkt.queuePosition}
-                        </span>
-                      )}
-                    </div>
-
-                    <div className="px-3 pt-2.5">
-                      <h3 className="font-bold text-[15px] text-[#263B29] leading-tight truncate">
-                        {tkt.attractionName}
-                      </h3>
-                      <p className="text-[12px] text-[#6B665C] mt-0.5">
-                        {tkt.guestSummaryHome}
-                      </p>
-                    </div>
-                  </div>
-
-                  {/* Left-Aligned Green Pill Button ("View Ticket") */}
-                  <div className="px-3 mt-3">
-                    <span className="inline-flex items-center justify-center bg-[#4D8B45] group-hover:bg-[#3d7236] text-white font-semibold text-[11px] px-4 py-1.5 rounded-full transition-colors">
-                      View Ticket
-                    </span>
-                  </div>
-
-                  {/* Scalloped Perforated Bottom Edge (Cream Semicircles) */}
-                  <div className="absolute -bottom-2 left-0 right-0 flex justify-around px-1 pointer-events-none">
-                    {Array.from({ length: 7 }).map((_, idx) => (
-                      <span
-                        key={idx}
-                        className="w-3.5 h-3.5 rounded-full bg-[#FFFFFF]"
-                      />
-                    ))}
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
-        </section>
-
-        {/* Right / Bottom Column: Explore Attractions */}
-        <section className={isMultiColumnLayout ? "md:col-span-7" : ""}>
-          <h2 className="font-bold text-[16px] md:text-[18px] text-[#1E1E1E] mb-3">
-            Explore Attractions
-          </h2>
-
-          <div className="space-y-4">
-            {(
-              [
-                "sqp-express",
-                "adventure-ropes",
-                "wall-climbing",
-              ] as AttractionId[]
-            ).map((attrId) => {
-              const attr = ATTRACTIONS[attrId];
-              return (
-                <div
-                  key={attr.id}
-                  onClick={() => openAttractionDetail(attr.id)}
-                  className="group relative h-[200px] md:h-[225px] w-full rounded-[20px] overflow-hidden shadow-sm hover:shadow-md transition-all cursor-pointer bg-[#E8EFD9]"
-                >
-                  <img
-                    src={attr.cardImage}
-                    alt={attr.name}
-                    className="w-full h-full object-cover group-hover:scale-[1.03] transition-transform duration-300"
-                  />
-
-                  {/* Overlaid White Rounded Info Card at Bottom */}
-                  <div className="absolute bottom-2 left-2 right-2 bg-white rounded-[16px] px-4 py-3 shadow-xs flex items-center justify-between gap-3">
-                    <div className="min-w-0 flex-1">
-                      <h3 className="font-bold text-[15px] md:text-[16px] text-[#263B29] leading-tight truncate">
-                        {attr.name}
-                      </h3>
-                      <div className="mt-1 space-y-0.5 text-[11.5px] text-[#6B665C]">
-                        <div className="flex items-center gap-1.5">
-                          <img
-                            src="/assets/visitor/icon-clock.svg"
-                            alt=""
-                            className="w-3.5 h-3.5 shrink-0"
-                          />
-                          <span className="truncate">{attr.shortHours}</span>
-                        </div>
-                        <div className="flex items-center gap-1.5">
-                          <img
-                            src="/assets/visitor/icon-price-tag.svg"
-                            alt=""
-                            className="w-3.5 h-3.5 shrink-0"
-                          />
-                          <span className="font-medium text-[#6B665C]">
-                            {attr.shortPrice}
-                          </span>
-                        </div>
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        openAttractionDetail(attr.id);
-                      }}
-                      className="bg-[#4D8B45] hover:bg-[#3b6e34] text-white font-semibold text-[12px] px-4 py-2 rounded-full shrink-0 transition-colors cursor-pointer"
-                    >
-                      View detail
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </section>
-      </div>
     </div>
   );
 
@@ -845,9 +697,9 @@ export default function VisitorPortalApp() {
     const alertEnabled = smartAlerts[attr.id];
 
     return (
-      <div className="w-full pb-28">
+      <div className="w-full pb-8">
         {/* Top Hero Image + Back Button */}
-        <div className="relative w-full h-[250px] md:h-[300px] lg:rounded-t-[28px] overflow-hidden">
+        <div className="relative w-full h-[270px] overflow-hidden">
           <img
             src={attr.heroImage}
             alt={attr.name}
@@ -1168,205 +1020,143 @@ export default function VisitorPortalApp() {
     const isInQueue = tkt.queueStatus === "in_queue";
 
     return (
-      <div className="w-full pb-28">
-        {/* Top Hero Image + Back Button */}
-        <div className="relative w-full h-[195px] md:h-[235px] lg:rounded-t-[28px] overflow-hidden">
+      <div className="relative min-h-screen w-full overflow-hidden bg-[#263B29]">
+        {/* Full-screen attraction backdrop from the supplied asset set */}
+        <img
+          src={attr.heroImage}
+          alt=""
+          className="absolute inset-0 h-full w-full scale-110 object-cover blur-[5px]"
+        />
+        <div className="absolute inset-0 bg-[#10251A]/55 backdrop-blur-[2px]" />
+
+        <button
+          type="button"
+          onClick={() => setActiveScreen("tickets")}
+          aria-label="Back to tickets"
+          className="absolute left-5 top-6 z-30 grid h-[46px] w-[46px] place-items-center rounded-full shadow-md"
+        >
           <img
-            src={attr.heroImage}
-            alt={attr.name}
-            className="w-full h-full object-cover"
+            src="/assets/visitor/back-circle.svg"
+            alt=""
+            className="absolute inset-0 h-full w-full"
           />
+          <img
+            src="/assets/visitor/back-arrow.svg"
+            alt=""
+            className="relative h-[21px] w-[14px] -ml-0.5"
+          />
+        </button>
 
-          <button
-            type="button"
-            onClick={() => setActiveScreen("tickets")}
-            aria-label="Back"
-            className="absolute top-5 left-5 w-[46px] h-[46px] flex items-center justify-center rounded-full shadow-md hover:scale-105 transition-transform cursor-pointer z-20"
-          >
-            <img
-              src="/assets/visitor/back-circle.svg"
-              alt=""
-              className="absolute inset-0 w-full h-full"
-            />
-            <img
-              src="/assets/visitor/back-arrow.svg"
-              alt=""
-              className="relative w-[14px] h-[21px] -ml-0.5"
-            />
-          </button>
-
-          {/* Interactive State Toggle (Pre-Queue vs Active Queue) */}
-          <div className="absolute top-5 right-5 flex items-center gap-1 bg-[#FFFFFF]/95 backdrop-blur-xs p-1 rounded-full shadow-md z-20">
-            <button
-              type="button"
-              onClick={() => {
-                if (isInQueue) handleToggleQueueStateForDemo(tkt.id);
-              }}
-              className={`text-[11px] font-bold px-3 py-1 rounded-full transition-colors cursor-pointer ${
-                !isInQueue
-                  ? "bg-[#4D8B45] text-white"
-                  : "text-[#263B29] hover:bg-[#E8EFD9]"
-              }`}
-            >
-              Join Queue View
-            </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (!isInQueue) handleToggleQueueStateForDemo(tkt.id);
-              }}
-              className={`text-[11px] font-bold px-3 py-1 rounded-full transition-colors cursor-pointer ${
-                isInQueue
-                  ? "bg-[#4D8B45] text-white"
-                  : "text-[#263B29] hover:bg-[#E8EFD9]"
-              }`}
-            >
-              Active Queue ({tkt.queuePosition})
-            </button>
-          </div>
-        </div>
-
-        {/* Overlapping Warm Cream Sheet */}
-        <div className="relative z-10 -mt-5 bg-[#FFFFFF] rounded-t-[28px] px-5 pt-5 max-w-[460px] mx-auto">
+        <div className="relative z-10 mx-auto flex min-h-screen w-full max-w-[402px] flex-col items-center justify-center px-[25px] pb-8 pt-24">
           {isInQueue && (
-            <div className="mb-4 bg-[#E8EFD9] rounded-[18px] px-4 py-3 flex items-center justify-between gap-1">
-              {tkt.queueNodes.map((node, index) => {
-                const isYou = node === "YOU";
-                return (
-                  <React.Fragment key={node}>
-                    <div className="flex flex-col items-center">
-                      <div
-                        className={`w-9 h-9 rounded-full flex items-center justify-center font-extrabold text-[10.5px] ${
-                          isYou
-                            ? "bg-[#F2C94C] text-[#263B29] ring-3 ring-[#4D8B45]/30"
-                            : "bg-[#4D8B45] text-white"
-                        }`}
-                      >
-                        {isYou ? "YOU" : index + 1}
-                      </div>
-                      <span className="mt-1 text-[10.5px] font-bold text-[#263B29]">
-                        {node}
-                      </span>
-                    </div>
-                    {index < tkt.queueNodes.length - 1 && (
-                      <div className="flex-1 h-[2.5px] bg-[#4D8B45]/35 rounded-full -mt-3.5" />
-                    )}
-                  </React.Fragment>
-                );
-              })}
+            <div className="mb-5 w-full px-7">
+              <div className="relative flex items-center justify-between">
+                {tkt.queueNodes.slice(-3).map((node, index, nodes) => (
+                  <div key={`${node}-${index}`} className="relative z-10 flex flex-col items-center">
+                    <span className="rounded-full bg-[#FFF4DC] px-3 py-1.5 text-[10px] font-medium text-black shadow-sm">
+                      {node}
+                    </span>
+                    <span
+                      className={`mt-2 h-5 w-5 rounded-full ${
+                        index === nodes.length - 1
+                          ? "h-8 w-8 -mt-0.5 bg-[#F2C94C]"
+                          : "bg-[#D9DDE0]"
+                      }`}
+                    />
+                  </div>
+                ))}
+                <div className="absolute left-0 right-0 top-[39px] h-[4px] bg-white" />
+              </div>
             </div>
           )}
 
-          {/* Perforated Green Ticket Card */}
-          <div className="w-full max-w-[366px] mx-auto">
+          <div className="w-full max-w-[346px]">
             {isInQueue && (
-              <div className="bg-[#A8C943] rounded-t-[28px] pt-2.5 pb-6 text-center text-[#263B29] font-bold text-[13.5px] flex items-center justify-center gap-3">
+              <div className="flex items-center justify-center gap-3 rounded-t-[28px] bg-[#A8C943] py-3 text-[13px] font-medium text-[#263B29]">
                 <span>{attr.waitMinutes} min wait</span>
-                <span className="h-3.5 w-[1.5px] bg-[#263B29]/60" />
+                <span className="h-4 w-px bg-[#263B29]/60" />
                 <span>{attr.inQueueCount} in queue</span>
               </div>
             )}
 
             <div
-              className={`relative bg-[#4D8B45] text-white rounded-[28px] ${
-                isInQueue ? "-mt-3.5" : ""
-              } shadow-[0_10px_24px_rgba(38,59,41,0.22)] overflow-hidden`}
+              className={`overflow-hidden rounded-[28px] bg-[#4D8B45] text-white shadow-[0_14px_35px_rgba(0,0,0,0.25)] ${
+                isInQueue ? "-mt-0 rounded-t-[28px]" : ""
+              }`}
             >
-              <div className="px-7 pt-6 pb-5">
+              <div className="px-5 pb-5 pt-8">
                 {!isInQueue ? (
-                  <div>
-                    <div className="h-[46px] flex items-center justify-start mb-3">
+                  <>
+                    <div className="mb-4 flex h-[48px] items-center">
                       <img
                         src={attr.ticketIllustration}
                         alt=""
                         className="h-full w-auto object-contain"
                       />
                     </div>
-
-                    <h2 className="font-extrabold text-[26px] text-white uppercase tracking-wide leading-tight">
+                    <h1 className="text-[23px] font-bold uppercase leading-tight">
                       {tkt.attractionName}
-                    </h2>
-
-                    <p className="font-medium text-[15px] text-white mt-3">
-                      Includes
-                    </p>
-                    <ul className="mt-1.5 list-disc list-inside text-[13.5px] text-white/85 space-y-1 font-normal">
-                      {tkt.includes.map((inc, i) => (
-                        <li key={i}>{inc}</li>
+                    </h1>
+                    <p className="mt-2 text-[15px] font-medium">Includes</p>
+                    <ul className="mt-2 list-disc space-y-1 pl-6 text-[14px] leading-snug text-white/90">
+                      {tkt.includes.map((item, index) => (
+                        <li key={index}>{item}</li>
                       ))}
                     </ul>
-
-                    <div className="mt-5">
-                      <p className="font-bold text-[20px] text-white leading-tight">
-                        {tkt.holderName}
-                      </p>
-                      <div className="mt-1.5 grid grid-cols-2 gap-2 items-start italic text-[14px] text-white/95">
-                        <span>{tkt.membersLabel}</span>
-                        <div className="leading-snug">
-                          <p>{tkt.validDateLine1}</p>
-                          <p>{tkt.validDateLine2}</p>
-                        </div>
-                      </div>
+                    <div className="mt-7 grid grid-cols-2 gap-3 text-[14px] italic text-white">
+                      <span>{tkt.membersLabel}</span>
+                      <span className="leading-snug">
+                        {tkt.validDateLine1}
+                        <br />
+                        {tkt.validDateLine2}
+                      </span>
                     </div>
-
-                    <p className="mt-5 text-center text-[#F2C94C] text-[13px] font-medium">
-                      Redeem this ticket before boarding
-                    </p>
-                  </div>
+                  </>
                 ) : (
-                  <div>
-                    <div className="text-center pt-1">
-                      <p className="font-semibold text-[21px] text-white">
-                        Your Position
-                      </p>
-                      <p className="font-extrabold text-[46px] text-[#F2C94C] leading-tight mt-1">
+                  <>
+                    <div className="text-center">
+                      <h1 className="text-[24px] font-medium">Your Position</h1>
+                      <p className="mt-4 text-[40px] font-bold leading-none text-[#F2C94C]">
                         {tkt.queuePosition}
                       </p>
                     </div>
 
-                    <div className="mt-4 text-left">
-                      <p className="font-semibold text-[15px] text-white">
+                    <div className="mt-5">
+                      <p className="text-[15px] font-semibold">
                         Estimated Boarding Time
                       </p>
-                      <p className="font-extrabold text-[28px] text-[#F2C94C] leading-tight mt-0.5">
+                      <p className="mt-1 text-[25px] font-bold text-[#F2C94C]">
                         {tkt.estimatedBoardingTime}
                       </p>
-                      <p className="text-[12.5px] text-white/85 mt-1">
+                      <p className="mt-1 text-[13px] text-white/85">
                         Please arrive 10 minutes before boarding
                       </p>
                     </div>
 
-                    <div className="mt-5 text-left">
-                      <p className="font-bold text-[20px] text-white leading-tight">
-                        {tkt.holderName}
-                      </p>
-                      <div className="mt-1.5 flex items-center justify-between gap-2 italic text-[14px] text-white/95">
-                        <span>{tkt.membersLabel}</span>
-                        <span>You joined queue at {tkt.joinedQueueAt}</span>
-                      </div>
+                    <div className="mt-8 flex items-center justify-between gap-3 text-[14px] italic text-white">
+                      <span>{tkt.membersLabel}</span>
+                      <span>You joined queue at {tkt.joinedQueueAt}</span>
                     </div>
-
-                    <p className="mt-5 text-center text-[#F2C94C] text-[13px] font-medium">
-                      Redeem this ticket before boarding
-                    </p>
-                  </div>
+                  </>
                 )}
+
+                <p className="mt-7 text-center text-[13px] font-medium text-[#F2C94C]">
+                  Redeem this ticket before boarding
+                </p>
               </div>
 
-              {/* Perforation Row */}
-              <div className="relative flex items-center justify-between my-1">
-                <span className="w-6 h-6 rounded-full bg-[#FFFFFF] -ml-3 shrink-0" />
-                <div className="w-full border-t-2 border-dashed border-white/85 mx-1" />
-                <span className="w-6 h-6 rounded-full bg-[#FFFFFF] -mr-3 shrink-0" />
+              <div className="relative flex items-center px-0">
+                <span className="-ml-3 h-6 w-6 shrink-0 rounded-full bg-[#263B29]/80" />
+                <div className="w-full border-t border-dashed border-white/90" />
+                <span className="-mr-3 h-6 w-6 shrink-0 rounded-full bg-[#263B29]/80" />
               </div>
 
-              {/* Lower Ticket Section */}
-              <div className="px-7 pt-5 pb-7 flex flex-col items-center">
+              <div className="px-6 pb-7 pt-6">
                 {!isInQueue ? (
                   <button
                     type="button"
                     onClick={() => handleJoinQueue(tkt.id)}
-                    className="w-full max-w-[260px] h-[68px] bg-[#F2C94C] hover:bg-[#e5ba38] active:scale-[0.98] text-[#263B29] font-extrabold text-[28px] rounded-[22px] shadow-sm transition-all cursor-pointer"
+                    className="h-[96px] w-full rounded-[30px] bg-[#F2C94C] text-[30px] font-bold text-[#263B29] shadow-sm transition-transform active:scale-[0.98]"
                   >
                     Join Queue
                   </button>
@@ -1374,15 +1164,11 @@ export default function VisitorPortalApp() {
                   <button
                     type="button"
                     onClick={() => setShowUseTicketModal(true)}
-                    className="w-full max-w-[260px] h-[68px] bg-[#F2C94C] hover:bg-[#e5ba38] active:scale-[0.98] text-[#263B29] font-extrabold text-[28px] rounded-[22px] shadow-sm transition-all cursor-pointer"
+                    className="h-[96px] w-full rounded-[30px] bg-[#F2C94C] text-[30px] font-bold text-[#263B29] shadow-sm transition-transform active:scale-[0.98]"
                   >
-                    Use Ticket
+                    Confirm
                   </button>
                 )}
-
-                <span className="mt-2.5 text-[11px] text-[#E8EFD9]/80 font-medium">
-                  Receipt ID: {tkt.receiptId}
-                </span>
               </div>
             </div>
           </div>
@@ -1392,21 +1178,21 @@ export default function VisitorPortalApp() {
   };
 
   // ============================================================================
+  // 4. MY TICKETS & MY HISTORY SCREEN
+  // ============================================================================
   // 4. MY TICKETS & MY HISTORY SCREEN (Exact Figma Nodes 392:103086 & 424:528)
   // ============================================================================
   const renderTicketsAndHistoryScreen = () => {
     const isMyTickets = ticketsTab === "my-tickets";
 
     return (
-      <div className="w-full px-5 lg:px-8 pt-6 pb-28 max-w-xl mx-auto">
-        <div className="mx-auto w-full max-w-[270px] h-[48px] bg-[#E4E7E2] rounded-full p-1 flex items-center">
+      <div className="min-h-screen w-full bg-white px-0 pb-8 pt-14">
+        <div className="mx-auto flex h-[52px] w-[254px] items-center rounded-full bg-[#E5E5E5] p-1">
           <button
             type="button"
             onClick={() => setTicketsTab("my-tickets")}
-            className={`flex-1 h-full rounded-full font-semibold text-[14.5px] transition-all cursor-pointer ${
-              isMyTickets
-                ? "bg-[#4D8B45] text-white shadow-xs"
-                : "text-[#263B29]"
+            className={`h-full flex-1 rounded-full text-[16px] font-medium transition-colors ${
+              isMyTickets ? "bg-[#4D8B45] text-white" : "text-[#263B29]"
             }`}
           >
             My Tickets
@@ -1414,60 +1200,48 @@ export default function VisitorPortalApp() {
           <button
             type="button"
             onClick={() => setTicketsTab("my-history")}
-            className={`flex-1 h-full rounded-full font-semibold text-[14.5px] transition-all cursor-pointer ${
-              !isMyTickets
-                ? "bg-[#4D8B45] text-white shadow-xs"
-                : "text-[#263B29]"
+            className={`h-full flex-1 rounded-full text-[16px] font-medium transition-colors ${
+              !isMyTickets ? "bg-[#4D8B45] text-white" : "text-[#263B29]"
             }`}
           >
             My History
           </button>
         </div>
 
-        <div className="mt-6 flex items-end justify-between gap-3">
-          <h1 className="font-extrabold text-[34px] leading-[1.08] text-[#111111] uppercase tracking-tight">
-            MY
-            <br />
-            {isMyTickets ? "TICKETS" : "HISTORY"}
-          </h1>
-
-          <button
-            type="button"
-            onClick={() => setShowReceiptScannerModal(true)}
-            className="bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-[12px] px-3.5 py-2 rounded-full shadow-xs flex items-center gap-1.5 cursor-pointer"
-          >
-            <span>📷 Scan Receipt</span>
-          </button>
-        </div>
+        <h1 className="mb-5 mt-8 px-[35px] text-[38px] font-bold uppercase leading-[1.35] tracking-tight text-black">
+          MY
+          <br />
+          {isMyTickets ? "TICKETS" : "HISTORY"}
+        </h1>
 
         {isMyTickets ? (
-          <div className="mt-5">
+          <div className="space-y-0">
             {tickets.length === 0 ? (
-              <div className="bg-[#E8EFD9] rounded-[26px] p-8 text-center">
-                <p className="font-bold text-[17px] text-[#263B29]">
+              <div className="mx-5 rounded-[22px] border border-[#4D8B45] bg-[#E8EFD9] px-5 py-8 text-center">
+                <p className="text-[17px] font-bold text-[#263B29]">
                   No active tickets
                 </p>
-                <p className="text-[13px] text-[#6B665C] mt-1">
-                  Scan a receipt or explore attractions to add tickets.
+                <p className="mt-1 text-[13px] text-[#666666]">
+                  Explore attractions to get started.
                 </p>
               </div>
             ) : (
               tickets.map((tkt, idx) => (
                 <div
                   key={tkt.id}
-                  style={{ backgroundColor: tkt.myTicketsBg }}
-                  className={`relative rounded-[26px] px-5 py-5 flex items-center justify-between gap-3 border border-white/50 shadow-[0_-2px_10px_rgba(0,0,0,0.03)] ${
-                    idx > 0 ? "-mt-4 pt-6" : ""
-                  }`}
+                  className={`relative flex min-h-[126px] items-center justify-between gap-3 border-2 border-[#4D8B45] bg-[#E8EFD9] px-[34px] py-5 ${
+                    idx === 0
+                      ? "rounded-t-[30px]"
+                      : "-mt-[1px] rounded-t-[30px]"
+                  } ${idx === tickets.length - 1 ? "rounded-b-none" : ""}`}
                 >
-                  <div className="z-10 flex-1 min-w-0">
-                    <h2 className="font-extrabold text-[20px] text-[#263B29] leading-tight">
+                  <div className="min-w-0 flex-1">
+                    <h2 className="truncate text-[22px] font-bold leading-tight text-[#263B29]">
                       {tkt.attractionName}
                     </h2>
-
-                    <div className="mt-1.5 flex items-center gap-1.5 text-[13px] text-[#6B665C] font-medium">
+                    <div className="mt-4 flex items-center gap-1.5 text-[15px] text-[#77736B]">
                       <svg
-                        className="w-4 h-4 text-[#6B665C] shrink-0 -rotate-45"
+                        className="h-5 w-5 shrink-0 -rotate-45"
                         fill="none"
                         viewBox="0 0 24 24"
                         stroke="currentColor"
@@ -1479,93 +1253,71 @@ export default function VisitorPortalApp() {
                           d="M15 5v2m0 4v2m0 4v2M5 5a2 2 0 00-2 2v3a2 2 0 110 4v3a2 2 0 002 2h14a2 2 0 002-2v-3a2 2 0 110-4V7a2 2 0 00-2-2H5z"
                         />
                       </svg>
-                      <span>{tkt.guestSummaryMyTickets}</span>
-                    </div>
-
-                    <p className="mt-1 text-[11px] font-bold text-[#4D8B45]">
-                      Order #{tkt.receiptId}
-                    </p>
-
-                    <div className="mt-3">
-                      <button
-                        type="button"
-                        onClick={() => openTicketQueueView(tkt.id)}
-                        className="bg-[#4D8B45] hover:bg-[#3d7236] text-white font-semibold text-[13.5px] px-7 py-2 rounded-full shadow-xs transition-colors cursor-pointer"
-                      >
-                        View Ticket
-                      </button>
+                      <span className="truncate">
+                        {tkt.guestSummaryMyTickets}
+                      </span>
                     </div>
                   </div>
 
-                  <div className="w-[125px] h-[110px] shrink-0 flex items-center justify-end">
-                    <img
-                      src={tkt.myTicketsIllustration}
-                      alt={tkt.attractionName}
-                      className="max-w-full max-h-full object-contain"
-                    />
-                  </div>
+                  <button
+                    type="button"
+                    onClick={() => openTicketQueueView(tkt.id)}
+                    className="shrink-0 rounded-full bg-[#4D8B45] px-5 py-3 text-[14px] font-medium text-white"
+                  >
+                    View Ticket
+                  </button>
                 </div>
               ))
             )}
           </div>
         ) : (
-          <div className="mt-5">
+          <div className="space-y-0">
             {historyTickets.map((hTkt, idx) => (
               <div
                 key={hTkt.id}
-                className={`relative bg-white border-2 border-[#E8EFD9] rounded-[26px] p-4 flex items-center gap-3.5 shadow-xs ${
-                  idx > 0 ? "-mt-3 pt-5" : ""
+                className={`relative min-h-[140px] border-2 border-[#4D8B45] bg-white px-[45px] py-5 ${
+                  idx === 0
+                    ? "rounded-t-[30px]"
+                    : "-mt-[1px] rounded-t-[30px]"
                 }`}
               >
-                <div className="w-[92px] h-[96px] shrink-0 flex items-center justify-center overflow-hidden rounded-[14px]">
-                  <img
-                    src={hTkt.myTicketsIllustration}
-                    alt={hTkt.attractionName}
-                    className="w-full h-full object-contain"
-                  />
-                </div>
+                <h2 className="pr-[95px] text-[21px] font-bold leading-tight text-[#263B29]">
+                  {hTkt.attractionName}
+                </h2>
 
-                <div className="flex-1 min-w-0 pr-16">
-                  <h2 className="font-extrabold text-[18px] text-[#263B29] leading-tight">
-                    {hTkt.attractionName}
-                  </h2>
-
-                  <div className="mt-1.5 flex items-center gap-1.5 text-[12.5px] text-[#6B665C]">
-                    <svg
-                      className="w-4 h-4 text-[#6B665C] shrink-0 -rotate-45"
-                      fill="none"
-                      viewBox="0 0 24 24"
-                      stroke="currentColor"
-                      strokeWidth={2}
-                    >
-                      <path
-                        strokeLinecap="round"
-                        strokeLinejoin="round"
-                        d="M15 5v2m0 4v2m0 4v2M5 5a2 2 0 00-2 2v3a2 2 0 110 4v3a2 2 0 002 2h14a2 2 0 002-2v-3a2 2 0 110-4V7a2 2 0 00-2-2H5z"
-                      />
-                    </svg>
-                    <span className="truncate">
-                      {hTkt.guestSummaryMyTickets}
-                    </span>
-                  </div>
-
-                  <div className="mt-1.5 flex items-center gap-1.5 text-[12.5px] text-[#6B665C]">
-                    <img
-                      src="/assets/visitor/icon-calendar-days.svg"
-                      alt=""
-                      className="w-[15px] h-[16px] shrink-0"
+                <div className="mt-3 flex items-center gap-1.5 text-[15px] text-[#77736B]">
+                  <svg
+                    className="h-5 w-5 shrink-0 -rotate-45"
+                    fill="none"
+                    viewBox="0 0 24 24"
+                    stroke="currentColor"
+                    strokeWidth={2}
+                  >
+                    <path
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      d="M15 5v2m0 4v2m0 4v2M5 5a2 2 0 00-2 2v3a2 2 0 110 4v3a2 2 0 002 2h14a2 2 0 00-2-2v-3a2 2 0 110-4V7a2 2 0 00-2-2H5z"
                     />
-                    <span>{hTkt.usedDateText || "25 Oct 2026"}</span>
-                  </div>
+                  </svg>
+                  <span>{hTkt.guestSummaryMyTickets}</span>
                 </div>
 
-                <span className="absolute top-4 right-4 bg-[#E8EFD9] text-[#4D8B45] font-semibold text-[12.5px] px-3 py-1 rounded-full inline-flex items-center gap-1">
+                <div className="mt-4 flex items-center gap-1.5 text-[15px] text-[#77736B]">
+                  <img
+                    src="/assets/visitor/icon-calendar-days.svg"
+                    alt=""
+                    className="h-5 w-5"
+                  />
+                  <span>{hTkt.usedDateText || "25 Oct 2026"}</span>
+                </div>
+
+                <span className="absolute right-[35px] top-5 inline-flex items-center gap-1 rounded-full bg-[#E8EFD9] px-3 py-2 text-[14px] font-medium text-[#4D8B45]">
                   <img
                     src="/assets/visitor/icon-check.svg"
                     alt=""
-                    className="w-3.5 h-3.5"
+                    className="h-4 w-4"
                   />
-                  <span>Used</span>
+                  Used
                 </span>
               </div>
             ))}
@@ -1576,11 +1328,11 @@ export default function VisitorPortalApp() {
   };
 
   // ============================================================================
-  // 5. PROFILE SCREEN (Exact Figma Node 398:1099 / steps/140/media_0.png)
+  // 5. PROFILE SCREEN — Figma profile layout
   // ============================================================================
   const renderProfileScreen = () => (
-    <div className="w-full pb-28 max-w-md mx-auto">
-      <div className="relative w-full h-[230px] lg:rounded-t-[28px] overflow-hidden">
+    <div className="min-h-screen w-full max-w-[402px] mx-auto bg-white pb-8">
+      <div className="relative w-full h-[300px] overflow-hidden">
         <img
           src="/assets/visitor/profile-hero.png"
           alt="Profile Hero"
@@ -1613,10 +1365,10 @@ export default function VisitorPortalApp() {
         <div className="absolute -bottom-9 left-[-15%] right-[-15%] h-20 bg-[#FFFFFF] rounded-t-[50%] z-10" />
       </div>
 
-      <div className="relative z-20 -mt-20 px-5">
+      <div className="relative z-20 -mt-28 px-5">
         <div className="w-[104px] h-[104px] rounded-full p-1.5 bg-white shadow-md mx-auto">
           <img
-            src="/assets/visitor/profile-avatar.png"
+            src="/assets/visitor/figma/profile-placeholder.png"
             alt={authMode === "guest" ? "Guest" : userProfile.username}
             className="w-full h-full rounded-full object-cover"
           />
@@ -1649,7 +1401,7 @@ export default function VisitorPortalApp() {
                   setEditProfileDraft(userProfile);
                   setProfileSubView("account-data");
                 }}
-                className="w-full bg-white hover:bg-[#EDF6E9]/40 border border-[#D8E7D2] rounded-[22px] p-4 flex items-center justify-between transition-colors cursor-pointer text-left shadow-2xs"
+                className="w-full bg-white hover:bg-[#EDF6E9]/40 border border-[#D8E7D2] rounded-[20px] p-3.5 flex items-center justify-between transition-colors cursor-pointer text-left"
               >
                 <div className="flex items-center gap-3.5">
                   <div className="w-[44px] h-[44px] rounded-[14px] bg-[#EDF6E9] flex items-center justify-center shrink-0">
@@ -1678,7 +1430,7 @@ export default function VisitorPortalApp() {
               <button
                 type="button"
                 onClick={() => setShowGoogleOAuthChooser(true)}
-                className="w-full bg-white hover:bg-[#EDF6E9]/40 border border-[#D8E7D2] rounded-[22px] p-4 flex items-center justify-between transition-colors cursor-pointer text-left shadow-2xs"
+                className="w-full bg-white hover:bg-[#EDF6E9]/40 border border-[#D8E7D2] rounded-[20px] p-3.5 flex items-center justify-between transition-colors cursor-pointer text-left"
               >
                 <div className="flex items-center gap-3.5">
                   <div className="w-[44px] h-[44px] rounded-[14px] bg-[#EDF6E9] flex items-center justify-center shrink-0">
@@ -1720,8 +1472,40 @@ export default function VisitorPortalApp() {
 
             <button
               type="button"
+              onClick={() => {
+                setTicketsTab("my-history");
+                setActiveScreen("tickets");
+              }}
+              className="w-full bg-white hover:bg-[#EDF6E9]/40 border border-[#D8E7D2] rounded-[20px] p-3.5 flex items-center justify-between transition-colors cursor-pointer text-left"
+            >
+              <div className="flex items-center gap-3.5">
+                <div className="w-[44px] h-[44px] rounded-[14px] bg-[#EDF6E9] flex items-center justify-center shrink-0">
+                  <img
+                    src="/assets/visitor/icon-calendar-days.svg"
+                    alt=""
+                    className="w-[21px] h-[21px]"
+                  />
+                </div>
+                <div>
+                  <p className="font-bold text-[15px] text-[#263B29]">
+                    My History
+                  </p>
+                  <p className="text-[12px] text-[#6B665C]">
+                    See your history
+                  </p>
+                </div>
+              </div>
+              <img
+                src="/assets/visitor/icon-chevron-green.svg"
+                alt=""
+                className="w-[18px] h-[18px]"
+              />
+            </button>
+
+            <button
+              type="button"
               onClick={() => setShowLogoutModal(true)}
-              className="w-full bg-white hover:bg-[#FFF5F5] border border-[#E8EFD9] rounded-[22px] p-4 flex items-center justify-between transition-colors cursor-pointer text-left shadow-2xs"
+              className="w-full bg-white hover:bg-[#FFF5F5] border border-[#E8EFD9] rounded-[20px] p-3.5 flex items-center justify-between transition-colors cursor-pointer text-left"
             >
               <div className="flex items-center gap-3.5">
                 <div className="w-[44px] h-[44px] rounded-[14px] bg-[#FDECE9] flex items-center justify-center shrink-0">
@@ -1851,7 +1635,7 @@ export default function VisitorPortalApp() {
                     username: e.target.value,
                   })
                 }
-                className="w-full px-3.5 py-2 rounded-[12px] border border-[#D8E7D2] bg-[#FFFFFF]/40 text-[#263B29] font-semibold text-[14px]"
+                className="w-full px-3.5 py-2 rounded-[12px] border border-[#D8E7D2] bg-[#F8FAF6] text-[#263B29] font-semibold text-[14px]"
                 required
               />
             </div>
@@ -1869,7 +1653,7 @@ export default function VisitorPortalApp() {
                     email: e.target.value,
                   })
                 }
-                className="w-full px-3.5 py-2 rounded-[12px] border border-[#D8E7D2] bg-[#FFFFFF]/40 text-[#263B29] font-semibold text-[14px]"
+                className="w-full px-3.5 py-2 rounded-[12px] border border-[#D8E7D2] bg-[#F8FAF6] text-[#263B29] font-semibold text-[14px]"
                 required
               />
             </div>
@@ -1887,7 +1671,7 @@ export default function VisitorPortalApp() {
                     phone: e.target.value,
                   })
                 }
-                className="w-full px-3.5 py-2 rounded-[12px] border border-[#D8E7D2] bg-[#FFFFFF]/40 text-[#263B29] font-semibold text-[14px]"
+                className="w-full px-3.5 py-2 rounded-[12px] border border-[#D8E7D2] bg-[#F8FAF6] text-[#263B29] font-semibold text-[14px]"
               />
             </div>
 
@@ -1940,7 +1724,7 @@ export default function VisitorPortalApp() {
                     currentPassword: e.target.value,
                   })
                 }
-                className="w-full px-3.5 py-2 rounded-[12px] border border-[#D8E7D2] bg-[#FFFFFF]/40 text-[#263B29]"
+                className="w-full px-3.5 py-2 rounded-[12px] border border-[#D8E7D2] bg-[#F8FAF6] text-[#263B29]"
                 required
               />
             </div>
@@ -1959,7 +1743,7 @@ export default function VisitorPortalApp() {
                     newPassword: e.target.value,
                   })
                 }
-                className="w-full px-3.5 py-2 rounded-[12px] border border-[#D8E7D2] bg-[#FFFFFF]/40 text-[#263B29]"
+                className="w-full px-3.5 py-2 rounded-[12px] border border-[#D8E7D2] bg-[#F8FAF6] text-[#263B29]"
                 required
               />
             </div>
@@ -1976,207 +1760,28 @@ export default function VisitorPortalApp() {
     </div>
   );
 
-  // Floating Bottom Navigation Pill (#4D8B45)
-  const renderBottomNav = () => (
-    <nav
-      aria-label="Visitor Primary Navigation"
-      className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[335px] max-w-[92vw] h-[64px] bg-[#4D8B45] rounded-full shadow-[0px_6px_16px_rgba(0,0,0,0.25)] px-8 flex items-center justify-between"
-    >
-      <button
-        type="button"
-        onClick={() => setActiveScreen("home")}
-        className={`flex flex-col items-center justify-center cursor-pointer transition-transform ${
-          bottomNavTab === "home" ? "scale-105" : "opacity-85 hover:opacity-100"
-        }`}
-      >
-        <img
-          src="/assets/visitor/nav-home.svg"
-          alt=""
-          className="w-[32px] h-[32px]"
-        />
-        <span className="text-[11px] font-semibold text-white leading-none mt-0.5">
-          Home
-        </span>
-      </button>
-
-      <button
-        type="button"
-        onClick={() => setActiveScreen("tickets")}
-        className={`flex flex-col items-center justify-center cursor-pointer transition-transform ${
-          bottomNavTab === "tickets"
-            ? "scale-105"
-            : "opacity-85 hover:opacity-100"
-        }`}
-      >
-        <img
-          src="/assets/visitor/nav-tickets.svg"
-          alt=""
-          className="w-[32px] h-[32px]"
-        />
-        <span className="text-[11px] font-semibold text-white leading-none mt-0.5">
-          Tickets
-        </span>
-      </button>
-
-      <button
-        type="button"
-        onClick={() => {
-          setProfileSubView("main");
-          setActiveScreen("profile");
-        }}
-        className={`flex flex-col items-center justify-center cursor-pointer transition-transform ${
-          bottomNavTab === "profile"
-            ? "scale-105"
-            : "opacity-85 hover:opacity-100"
-        }`}
-      >
-        <img
-          src="/assets/visitor/nav-profile.svg"
-          alt=""
-          className="w-[32px] h-[32px]"
-        />
-        <span className="text-[11px] font-semibold text-white leading-none mt-0.5">
-          Profile
-        </span>
-      </button>
-    </nav>
-  );
-
   return (
-    <div className="min-h-screen flex flex-col bg-[#FFFFFF] text-[#263B29]">
-      {/* ====================================================================
-          DESKTOP / TABLET HEADER BAR (Automatically hidden on Mobile < 768px
-          so mobile users get the pure edge-to-edge native Figma layout)
-      ==================================================================== */}
-      <header className="hidden md:block sticky top-0 z-50 bg-[#263B29] text-[#FFFFFF] border-b border-white/10 shadow-sm">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <button
-              type="button"
-              onClick={() => setActiveScreen("home")}
-              className="flex items-center gap-2.5 text-left cursor-pointer"
-            >
-              <div className="w-9 h-9 rounded-xl bg-[#4D8B45] flex items-center justify-center font-extrabold text-[#F2C94C] text-[15px]">
-                SQP
-              </div>
-              <div>
-                <p className="font-bold text-[14px] leading-tight text-white">
-                  Scientia Square Park
-                </p>
-                <p className="text-[11px] text-[#A8C943] font-medium capitalize">
-                  {device.category} View •{" "}
-                  {authMode === "guest" ? "Guest" : userProfile.username}
-                </p>
-              </div>
-            </button>
-
-            <div className="hidden lg:flex items-center gap-1 ml-4 bg-white/5 p-1 rounded-full">
-              <button
-                type="button"
-                onClick={() => setActiveScreen("login")}
-                className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-colors cursor-pointer ${
-                  activeScreen === "login"
-                    ? "bg-[#4D8B45] text-white"
-                    : "text-[#E8EFD9] hover:bg-white/10"
-                }`}
-              >
-                Login Preview
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveScreen("home")}
-                className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-colors cursor-pointer ${
-                  activeScreen === "home"
-                    ? "bg-[#4D8B45] text-white"
-                    : "text-[#E8EFD9] hover:bg-white/10"
-                }`}
-              >
-                Home
-              </button>
-              <button
-                type="button"
-                onClick={() => openAttractionDetail(selectedAttractionId)}
-                className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-colors cursor-pointer ${
-                  activeScreen === "attraction-detail"
-                    ? "bg-[#4D8B45] text-white"
-                    : "text-[#E8EFD9] hover:bg-white/10"
-                }`}
-              >
-                Attraction Detail
-              </button>
-              <button
-                type="button"
-                onClick={() => openTicketQueueView(currentTicket.id)}
-                className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-colors cursor-pointer ${
-                  activeScreen === "ticket-queue"
-                    ? "bg-[#4D8B45] text-white"
-                    : "text-[#E8EFD9] hover:bg-white/10"
-                }`}
-              >
-                Queue Pass
-              </button>
-              <button
-                type="button"
-                onClick={() => setActiveScreen("tickets")}
-                className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-colors cursor-pointer ${
-                  activeScreen === "tickets"
-                    ? "bg-[#4D8B45] text-white"
-                    : "text-[#E8EFD9] hover:bg-white/10"
-                }`}
-              >
-                My Tickets ({tickets.length})
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setProfileSubView("main");
-                  setActiveScreen("profile");
-                }}
-                className={`px-3 py-1.5 rounded-full text-[12px] font-bold transition-colors cursor-pointer ${
-                  activeScreen === "profile"
-                    ? "bg-[#4D8B45] text-white"
-                    : "text-[#E8EFD9] hover:bg-white/10"
-                }`}
-              >
-                Profile (
-                {authMode === "guest" ? "Guest" : userProfile.username})
-              </button>
-            </div>
-          </div>
-
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setShowReceiptScannerModal(true)}
-              className="bg-[#F2C94C] hover:bg-[#e5ba38] text-[#263B29] font-extrabold text-[11.5px] px-3 py-1.5 rounded-full shadow-xs cursor-pointer transition-colors flex items-center gap-1.5"
-            >
-              <span>📷 Scan Receipt (VLM)</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setActiveScreen("login")}
-              className="bg-white/10 hover:bg-white/20 text-[#FFFFFF] font-bold text-[11.5px] px-3 py-1.5 rounded-full cursor-pointer transition-colors"
-            >
-              {authMode === "guest" ? "Guest • Sign In" : userProfile.username}
-            </button>
-          </div>
-        </div>
-      </header>
-
-      {/* Toast Notification */}
+    <div className="min-h-screen w-full bg-white text-[#263B29]">
+      {/* Notification toast — compact bell-style visual using supplied icon */}
       {toastMessage && (
-        <div className="fixed top-5 md:top-20 right-5 z-50 bg-[#263B29] text-[#FFFFFF] border-2 border-[#A8C943] px-4 py-3 rounded-2xl shadow-lg flex items-center gap-2.5 max-w-sm">
-          <span className="w-2.5 h-2.5 rounded-full bg-[#A8C943] shrink-0" />
-          <p className="text-[13px] font-bold">{toastMessage}</p>
+        <div className="fixed left-1/2 top-5 z-[80] flex w-[calc(100%-32px)] max-w-[360px] -translate-x-1/2 items-center gap-3 rounded-2xl border border-[#D8E7D2] bg-white px-4 py-3 shadow-[0_8px_28px_rgba(38,59,41,0.18)]">
+          <span className="relative grid h-10 w-10 shrink-0 place-items-center rounded-full bg-[#E8EFD9]">
+            <img
+              src="/assets/visitor/icon-bell.svg"
+              alt=""
+              className="h-5 w-5"
+            />
+            <span className="absolute right-1 top-1 h-2 w-2 rounded-full bg-[#F2C94C] ring-2 ring-white" />
+          </span>
+          <p className="flex-1 text-[13px] font-semibold leading-snug text-[#263B29]">
+            {toastMessage}
+          </p>
+          <span className="h-2 w-2 shrink-0 rounded-full bg-[#4D8B45]" />
         </div>
       )}
 
-      {/* ====================================================================
-          MAIN VIEWPORT CONTAINER (Automatically adapts to Mobile, Tablet, Desktop)
-      ==================================================================== */}
-      <main className="flex-1 w-full">
-        <div className="w-full md:max-w-6xl md:mx-auto md:px-4 lg:px-6">
+      <main className="min-h-screen w-full">
+        <div className="mx-auto min-h-screen w-full max-w-[402px] overflow-x-hidden bg-white shadow-[0_0_28px_rgba(38,59,41,0.06)]">
           {activeScreen === "login" && renderLoginScreen()}
           {activeScreen === "home" && renderHomeScreen()}
           {activeScreen === "attraction-detail" &&
@@ -2187,14 +1792,11 @@ export default function VisitorPortalApp() {
         </div>
       </main>
 
-      {/* Floating Bottom Navigation Pill */}
-      {renderBottomNav()}
-
       {/* ====================================================================
           MODALS
       ==================================================================== */}
 
-      {/* 1. "Use This Ticket?" Confirmation Modal */}
+      {/* 1. "Confirm This Ticket?" Confirmation Modal */}
       {showUseTicketModal && (
         <div
           role="dialog"
@@ -2207,10 +1809,10 @@ export default function VisitorPortalApp() {
               id="use-ticket-title"
               className="font-extrabold text-[22px] text-[#263B29]"
             >
-              Use This Ticket?
+              Confirm This Ticket?
             </h2>
             <p className="font-normal text-[14.5px] text-[#263B29]/90 mt-3 leading-snug px-2">
-              Are you sure you want to use this ticket?
+              Are you sure you want to confirm this ticket?
               <br />
               This action cannot be undone
             </p>
@@ -2221,7 +1823,7 @@ export default function VisitorPortalApp() {
                 onClick={handleConfirmUseTicket}
                 className="h-[52px] bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-[16px] rounded-full transition-colors cursor-pointer"
               >
-                Yes, Use Ticket
+                Yes, Confirm
               </button>
               <button
                 type="button"
