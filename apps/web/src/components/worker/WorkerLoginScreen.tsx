@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
+import { isAttractionVisible } from "../../lib/featureFlags";
 
 interface WorkerLoginScreenProps {
   isSubmitting: boolean;
@@ -12,21 +13,24 @@ interface WorkerLoginScreenProps {
 
 const DEMO_STAFF_ACCOUNTS = [
   {
+    attractionId: "sqp-express",
     username: "kevin.sqp",
     rideLabel: "SQP Express (Mini Train)",
     permissions: "5 Menu · Buat QR POS + Scan OCR",
   },
   {
+    attractionId: "adventure-ropes",
     username: "raka.rope",
     rideLabel: "Adventure Rope (Roll Glider)",
     permissions: "5 Menu · Buat QR Roll Glider + Scan OCR",
   },
   {
+    attractionId: "wall-climbing",
     username: "sari.climb",
     rideLabel: "Wall Climbing (Free Pass)",
     permissions: "4 Menu · Buat Tiket disembunyikan",
   },
-];
+].filter((item) => isAttractionVisible(item.attractionId));
 
 /**
  * Staff Portal login screen matching Figma 193:2 (LOGIN).

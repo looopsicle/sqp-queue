@@ -5,7 +5,10 @@ import { VisitorCopy } from "../../data/visitorI18n";
 
 interface AdventureRopesQueuesHubProps {
   copy: VisitorCopy;
+  completedSubActivities?: string[];
   isRaining?: boolean;
+  isFinishingEarly?: boolean;
+  onFinishEarly?: () => void;
   onBack: () => void;
   onSelectSubActivity: (activity: {
     id: "kiddy-rope" | "rope-course" | "roll-glider";
@@ -16,13 +19,22 @@ interface AdventureRopesQueuesHubProps {
 
 export function AdventureRopesQueuesHub({
   copy,
+  completedSubActivities = [],
   isRaining = false,
+  isFinishingEarly = false,
+  onFinishEarly,
   onBack,
   onSelectSubActivity,
 }: AdventureRopesQueuesHubProps) {
+  const completedSet = new Set(completedSubActivities);
+  const completedCount = copy.ropesHub.activities.filter((a) =>
+    completedSet.has(a.id)
+  ).length;
+  const remainingCount = copy.ropesHub.activities.length - completedCount;
+
   return (
-    <div className="w-full min-h-dvh md:min-h-[calc(100dvh-4rem)] bg-white flex flex-col pb-32">
-      {/* Layer 1: Top Roll Glider Photo Header (Figma 351:8899) */}
+    <div className="w-full min-h-dvh md:min-h-[calc(100dvh-4rem)] bg-white flex flex-col pb-32 md:pb-12">
+      {/* Layer 1: Top Roll Glider Photo Header */}
       <div className="relative w-full h-[182px] overflow-hidden shrink-0">
         <img
           src="/assets/visitor/welcome-hero-full.jpg"
@@ -72,7 +84,9 @@ export function AdventureRopesQueuesHub({
               {copy.ropesHub.registeredActivities}
             </h2>
             <span className="bg-[#A8C944] text-[#1E241E] font-medium text-[13px] px-4 py-1.5 rounded-full shrink-0">
-              {copy.ropesHub.queuesBadge}
+              {completedCount > 0
+                ? `${completedCount}/${copy.ropesHub.activities.length} ${copy.ropesHub.courseDoneBadge}`
+                : `${remainingCount} ${copy.ropesHub.queuesBadge.replace(/^\d+\s*/, "")}`}
             </span>
           </div>
 
@@ -91,35 +105,61 @@ export function AdventureRopesQueuesHub({
           </div>
 
           <div className="mt-6 space-y-3.5">
-            {copy.ropesHub.activities.map((activity) => (
-              <button
-                key={activity.id}
-                type="button"
-                onClick={() => onSelectSubActivity(activity)}
-                className="w-full min-h-[108px] flex items-stretch overflow-hidden rounded-tl-[24px] rounded-bl-[6px] rounded-tr-[42px] rounded-br-[24px] text-left shadow-[0_2px_8px_rgba(38,59,41,0.06)] hover:shadow-[0_6px_18px_rgba(38,59,41,0.12)] hover:scale-[1.01] active:scale-[0.99] transition-all cursor-pointer"
-              >
-                <div className="w-1/2 bg-[#E7EFD8] px-4 sm:px-5 py-4 flex flex-col justify-center">
-                  <p className="font-extrabold text-[20px] sm:text-[22px] text-[#1E2E22] leading-tight">
-                    {activity.name}
-                  </p>
-                  <p className="text-[11.5px] sm:text-[12px] text-[#4C5C4E] font-medium mt-1 leading-snug">
-                    {copy.ropesHub.tapToView}
-                  </p>
-                </div>
+            {copy.ropesHub.activities.map((activity) => {
+              const isDone = completedSet.has(activity.id);
+              return (
+                <button
+                  key={activity.id}
+                  type="button"
+                  onClick={() => onSelectSubActivity(activity)}
+                  className="w-full min-h-[108px] flex items-stretch overflow-hidden rounded-tl-[24px] rounded-bl-[6px] rounded-tr-[42px] rounded-br-[24px] text-left shadow-[0_2px_8px_rgba(38,59,41,0.06)] hover:shadow-[0_6px_18px_rgba(38,59,41,0.12)] hover:scale-[1.01] active:scale-[0.99] transition-all cursor-pointer"
+                >
+                  <div className="w-1/2 bg-[#E7EFD8] px-4 sm:px-5 py-4 flex flex-col justify-center">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <p className="font-extrabold text-[20px] sm:text-[22px] text-[#1E2E22] leading-tight">
+                        {activity.name}
+                      </p>
+                      {isDone && (
+                        <span className="inline-flex items-center rounded-full bg-[#4D8B45] px-2.5 py-0.5 text-[10.5px] font-bold text-white">
+                          ✓ {copy.ropesHub.courseDoneBadge}
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11.5px] sm:text-[12px] text-[#4C5C4E] font-medium mt-1 leading-snug">
+                      {copy.ropesHub.tapToView}
+                    </p>
+                  </div>
 
-                <div className="w-1/2 bg-[#A8C944] px-2.5 py-3 flex items-center justify-center">
-                  <img
-                    src="/assets/visitor/ropes-course-scene.png"
-                    alt=""
-                    aria-hidden="true"
-                    width={192}
-                    height={66}
-                    className="w-full max-w-[176px] h-auto object-contain"
-                  />
-                </div>
-              </button>
-            ))}
+                  <div className="w-1/2 bg-[#A8C944] px-2.5 py-3 flex items-center justify-center">
+                    <img
+                      src="/assets/visitor/ropes-course-scene.png"
+                      alt=""
+                      aria-hidden="true"
+                      width={192}
+                      height={66}
+                      className="w-full max-w-[176px] h-auto object-contain"
+                    />
+                  </div>
+                </button>
+              );
+            })}
           </div>
+
+          {completedCount > 0 && onFinishEarly && (
+            <div className="mt-6 rounded-2xl border border-[#DCE6D5] bg-[#F6FAF3] p-4 text-center space-y-2.5">
+              <button
+                type="button"
+                disabled={isFinishingEarly}
+                onClick={onFinishEarly}
+                className="w-full min-h-[48px] rounded-full bg-[#4D8B45] hover:bg-[#3d7236] text-white font-extrabold text-[14.5px] shadow-sm transition-colors cursor-pointer disabled:opacity-50"
+              >
+                {copy.ropesHub.finishEarlyCta}
+              </button>
+              <p className="text-[11.5px] text-[#5E635B] leading-snug">
+                {copy.ropesHub.finishEarlyHint}
+              </p>
+            </div>
+          )}
         </div>
       </div>
     </div>

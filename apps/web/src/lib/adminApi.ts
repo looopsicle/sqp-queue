@@ -1,5 +1,11 @@
 export type AdminAttractionId = "sqp-express" | "adventure-ropes" | "wall-climbing";
 
+export type QrCreationSource =
+  | "POS_OCR"
+  | "POS_MANUAL"
+  | "BUNDLING_MANUAL"
+  | "ADMIN_MANUAL";
+
 export interface AdminProfile {
   id: string;
   username: string;
@@ -24,6 +30,15 @@ export interface AdminAttractionSummary {
   closeTime?: string;
   imageUrl?: string;
   isCore?: boolean;
+  visitMode?: "OFF_PEAK" | "PEAK";
+  globalVisitMode?: "PER_RIDE" | "PEAK" | "OFF_PEAK";
+  effectiveVisitMode?: "OFF_PEAK" | "PEAK";
+  activeBatchCapacity?: number;
+  activeBatchDurationMin?: number;
+  peakBatchCapacity?: number;
+  peakBatchDurationMin?: number;
+  offPeakBatchCapacity?: number;
+  offPeakBatchDurationMin?: number;
   capMode: string;
   activeBatchCode: string;
   nextBatchCode: string;
@@ -89,6 +104,23 @@ export interface AdminHourlyTrendPoint {
   total: number;
 }
 
+export interface AdminVisitModePolicy {
+  globalMode: "PER_RIDE" | "PEAK" | "OFF_PEAK";
+  defaultPeakCapacity: number;
+  defaultPeakDurationMin: number;
+  updatedAt: string;
+}
+
+export interface AdminSignOutAlert {
+  id: string;
+  staffName: string;
+  staffUsername: string;
+  attractionId: string;
+  attractionName: string;
+  summary: string;
+  createdAt: string;
+}
+
 export interface AdminDashboardResponse {
   stats: {
     ticketsToday: number;
@@ -105,7 +137,9 @@ export interface AdminDashboardResponse {
   hasLiveTrendData?: boolean;
   ticketingPolicy?: AdminTicketingPolicy;
   weatherPolicy?: AdminWeatherPolicy;
+  visitModePolicy?: AdminVisitModePolicy;
   attractions: AdminAttractionSummary[];
+  unreadSignOutAlerts?: AdminSignOutAlert[];
   recentActivities: AdminActivityLogItem[];
 }
 
@@ -128,6 +162,8 @@ export interface AdminTicketInputActivityRow {
   staffName: string;
   attractionId: string;
   attractionName: string;
+  bundlingName?: string | null;
+  creationSource?: QrCreationSource;
   activityLabel: string;
   detail: string;
   statusBadge: string;
@@ -147,6 +183,7 @@ export interface AdminStaffMember {
   assignedAttractionId: string;
   assignedAttractionName: string;
   isActive: boolean;
+  mustChangePassword?: boolean;
   createdAt: string;
 }
 
@@ -165,6 +202,8 @@ export interface AdminQrTicketItem {
   id: string;
   claimCode: string;
   posReceiptNumber: string;
+  bundlingName?: string | null;
+  creationSource?: QrCreationSource;
   attractionId: string;
   attractionName: string;
   adultCount: number;
@@ -180,6 +219,8 @@ export interface AdminVisitorTicketItem {
   id: string;
   receiptId: string;
   claimCode: string | null;
+  bundlingName?: string | null;
+  creationSource?: QrCreationSource;
   attractionId: string;
   attractionName: string;
   holderName: string;
@@ -232,6 +273,34 @@ export function formatRideStatusLabel(status: string): "Buka" | "Jeda" | "Tutup"
   return "Buka";
 }
 
+export function formatCreationSourceMeta(source?: string | null): {
+  label: string;
+  badgeClass: string;
+} {
+  if (source === "POS_OCR") {
+    return {
+      label: "Struk POS (OCR)",
+      badgeClass: "bg-[#DCFCE7] text-[#166534]",
+    };
+  }
+  if (source === "BUNDLING_MANUAL") {
+    return {
+      label: "Manual Bundling",
+      badgeClass: "bg-purple-100 text-purple-900",
+    };
+  }
+  if (source === "ADMIN_MANUAL") {
+    return {
+      label: "Manual Superadmin",
+      badgeClass: "bg-slate-100 text-slate-700",
+    };
+  }
+  return {
+    label: "Input Manual POS",
+    badgeClass: "bg-orange-100 text-orange-900",
+  };
+}
+
 export function formatTimeWib(iso: string): string {
   try {
     return new Date(iso).toLocaleString("id-ID", {
@@ -244,4 +313,31 @@ export function formatTimeWib(iso: string): string {
   } catch {
     return iso;
   }
+}
+
+function escapeCsvCell(value: string | number | boolean | null | undefined): string {
+  const raw = value === null || value === undefined ? "" : String(value);
+  if (/[",\r\n]/.test(raw)) {
+    return `"${raw.replace(/"/g, '""')}"`;
+  }
+  return raw;
+}
+
+export function downloadCsvFile(
+  filename: string,
+  headers: string[],
+  rows: Array<Array<string | number | boolean | null | undefined>>
+): void {
+  const lines = [
+    headers.map(escapeCsvCell).join(","),
+    ...rows.map((row) => row.map(escapeCsvCell).join(",")),
+  ];
+  const csvContent = `\uFEFF${lines.join("\r\n")}`;
+  const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  link.click();
+  URL.revokeObjectURL(url);
 }

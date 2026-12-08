@@ -66,3 +66,6 @@ desktop.ini
 apps/api/.data/
 apps/web/.data/
 apps/web/public/qr_codes/
+
+# Hostinger deployment archives
+deploy-zips/

@@ -35,7 +35,7 @@ export function WorkerQrResultView({
     activeQr.status === "AVAILABLE"
       ? "bg-[#4D8B45] text-white"
       : activeQr.status === "CLAIMED"
-      ? "bg-[#F28C28] text-white"
+      ? "bg-[#166534] text-white"
       : "bg-[#C94B3C] text-white";
 
   return (
@@ -46,17 +46,20 @@ export function WorkerQrResultView({
           <h2 className="font-bold text-[18px] text-[#183F2A]">
             {activeQr.status === "EXPIRED"
               ? "Tiket QR Sudah Kadaluarsa (EXPIRED)"
-              : "Tiket berhasil dibuat"}
+              : activeQr.status === "CLAIMED"
+                ? "✓ Tiket sudah diklaim pengunjung"
+                : "Tiket berhasil dibuat"}
           </h2>
           <p className="text-[14px] text-[#263A2F] mt-0.5">
-            Tunjukkan QR ini kepada pengunjung untuk klaim tiket ke akun mereka
-            sebelum {parkCloseTimeWib}.
+            {activeQr.status === "CLAIMED"
+              ? "Pengunjung sudah memindai QR ini. Silakan buat tiket baru untuk pengunjung berikutnya."
+              : `Tunjukkan QR ini kepada pengunjung untuk klaim tiket ke akun mereka sebelum ${parkCloseTimeWib}.`}
           </p>
         </div>
         <span
           className={`px-3.5 py-1 rounded-full font-extrabold text-[12px] ${statusClass}`}
         >
-          Status: {activeQr.status}
+          {activeQr.status === "CLAIMED" ? "✓ Status: CLAIMED" : `Status: ${activeQr.status}`}
         </span>
       </div>
 

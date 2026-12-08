@@ -3,13 +3,16 @@ import { prisma } from "../../lib/prisma.js";
 import { StaffProfilePublic } from "../../data/dbTypes.js";
 import {
   generateSessionToken,
+  hashPassword,
   hashSessionToken,
   isValidAttractionId,
   parseCookies,
   verifyPassword,
 } from "../../lib/workerRules.js";
 import {
+  AuthenticatedRequest,
   STAFF_COOKIE_NAME,
+  requireStaffAuth,
   resolveStaffSessionFromRequest,
 } from "../../middleware/requireStaffAuth.js";
 
@@ -24,6 +27,7 @@ function sanitizeStaff(row: {
   employeeCode: string;
   assignedAttractionId: string;
   avatarUrl: string;
+  mustChangePassword?: boolean;
 }): StaffProfilePublic {
   const attr = isValidAttractionId(row.assignedAttractionId)
     ? row.assignedAttractionId
@@ -36,6 +40,7 @@ function sanitizeStaff(row: {
     employeeCode: row.employeeCode,
     assignedAttractionId: attr,
     avatarUrl: row.avatarUrl,
+    mustChangePassword: Boolean(row.mustChangePassword),
   };
 }
 
@@ -117,6 +122,30 @@ router.post("/login", async (req: Request, res: Response) => {
 
 router.post("/logout", async (req: Request, res: Response) => {
   try {
+    const resolved = await resolveStaffSessionFromRequest(req);
+    const body = (req.body ?? {}) as { reason?: string; note?: string };
+    const reason = (body.reason || "Keluar sesi").trim().slice(0, 120);
+    const note = (body.note || "").trim().slice(0, 300);
+
+    if (resolved?.staff) {
+      await prisma.workerActivityLog.create({
+        data: {
+          attractionId: resolved.staff.assignedAttractionId,
+          staffAccountId: resolved.staff.id,
+          category: "STAFF_SIGNOUT",
+          referenceCode: reason || "Keluar",
+          summary: `${resolved.staff.fullName} (${resolved.staff.username}) sign out — Alasan: ${reason}${note ? ` (${note})` : ""}`,
+          statusBadge: "UNREAD",
+          metadataJson: JSON.stringify({
+            reason,
+            note,
+            staffUsername: resolved.staff.username,
+            staffFullName: resolved.staff.fullName,
+          }),
+        },
+      });
+    }
+
     const cookies = parseCookies(req.headers.cookie);
     const rawToken = cookies[STAFF_COOKIE_NAME];
     if (rawToken) {
@@ -135,6 +164,74 @@ router.post("/logout", async (req: Request, res: Response) => {
     return res.status(200).json({ ok: true });
   }
 });
+
+router.post(
+  "/change-password",
+  requireStaffAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const staff = req.staff!;
+      const body = (req.body ?? {}) as {
+        currentPassword?: string;
+        newPassword?: string;
+      };
+      const currentPassword = body.currentPassword || "";
+      const newPassword = body.newPassword || "";
+
+      if (!currentPassword || !newPassword) {
+        return res.status(400).json({
+          error: "Password saat ini dan password baru wajib diisi.",
+        });
+      }
+      if (newPassword.length < 8) {
+        return res.status(400).json({
+          error: "Password baru minimal 8 karakter.",
+        });
+      }
+      if (newPassword === currentPassword) {
+        return res.status(400).json({
+          error: "Password baru tidak boleh sama dengan password awal.",
+        });
+      }
+
+      const row = await prisma.staffAccount.findUnique({
+        where: { id: staff.id },
+      });
+      if (!row || !verifyPassword(currentPassword, row.passwordHash)) {
+        return res.status(401).json({
+          error: "Password saat ini tidak sesuai.",
+        });
+      }
+
+      const updated = await prisma.staffAccount.update({
+        where: { id: staff.id },
+        data: {
+          passwordHash: hashPassword(newPassword),
+          mustChangePassword: false,
+        },
+      });
+
+      await prisma.workerActivityLog.create({
+        data: {
+          attractionId: staff.assignedAttractionId,
+          staffAccountId: staff.id,
+          category: "PASSWORD_CHANGED",
+          referenceCode: staff.username,
+          summary: `${staff.fullName} memperbarui password login pertama kali.`,
+          statusBadge: "UPDATED",
+        },
+      });
+
+      return res.status(200).json({
+        ok: true,
+        staff: sanitizeStaff(updated),
+      });
+    } catch (err) {
+      console.error("POST /api/worker/auth/change-password failed:", err);
+      return res.status(500).json({ error: "Gagal mengubah password petugas." });
+    }
+  }
+);
 
 router.get("/me", async (req: Request, res: Response) => {
   try {

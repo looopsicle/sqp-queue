@@ -24,9 +24,17 @@ export interface VisitorTicket {
   estimatedBoardingTime: string;
   joinedQueueAt: string;
   usedDateText?: string | undefined;
+  usedAt?: string | undefined;
+  completedSubActivities?: string[] | undefined;
+  bundlingName?: string | undefined;
+  estimatedWaitMinutes?: number | undefined;
+  peopleAheadCount?: number | undefined;
   expiresAt?: string | undefined;
   isExpired?: boolean | undefined;
   workerQrTicketId?: string | undefined;
+  queueCallStatus?: "QUEUED" | "CALLED" | "COMPLETED" | "MISSED" | undefined;
+  calledAt?: string | undefined;
+  calledTicketNumber?: string | undefined;
 }
 
 export interface DbAccountPublic {
@@ -59,6 +67,12 @@ export type WorkerQrAttractionId = Extract<
 
 export type WorkerQrStatus = "AVAILABLE" | "CLAIMED" | "EXPIRED";
 
+export type QrCreationSource =
+  | "POS_OCR"
+  | "POS_MANUAL"
+  | "BUNDLING_MANUAL"
+  | "ADMIN_MANUAL";
+
 export interface WorkerQrTicketRecord {
   id: string;
   claimCode: string;
@@ -67,6 +81,7 @@ export interface WorkerQrTicketRecord {
   attractionName: string;
   activityName: "SQP Express" | "Roll Glider";
   bundlingName?: string | undefined;
+  creationSource?: QrCreationSource | undefined;
   adultCount: number;
   childCount: number;
   totalParticipants: number;
@@ -90,6 +105,12 @@ export interface RideOperationalSummary {
   operationalStatus: RideOperationalStatus;
   activeBatchCode: string;
   updatedAt: string;
+  waitingCount?: number | undefined;
+  calledCount?: number | undefined;
+  activeBatchCapacity?: number | undefined;
+  activeBatchDurationMin?: number | undefined;
+  estimatedWaitMinutes?: number | undefined;
+  effectiveVisitMode?: "OFF_PEAK" | "PEAK" | undefined;
   weatherSuspended?: boolean | undefined;
   weatherNotice?: string | undefined;
 }
@@ -102,6 +123,7 @@ export interface StaffProfilePublic {
   employeeCode: string;
   assignedAttractionId: AttractionId;
   avatarUrl: string;
+  mustChangePassword?: boolean | undefined;
 }
 
 export interface WorkerConfigPayload {
@@ -120,6 +142,14 @@ export interface WorkerConfigPayload {
   timeBasedTicketingEnabled: boolean;
   adventureRopesRainSuspended: boolean;
   geminiAvailable: boolean;
+  effectiveVisitMode?: "OFF_PEAK" | "PEAK" | undefined;
+  globalVisitMode?: "PER_RIDE" | "PEAK" | "OFF_PEAK" | undefined;
+  activeBatchCapacity?: number | undefined;
+  activeBatchDurationMin?: number | undefined;
+  peakBatchCapacity?: number | undefined;
+  peakBatchDurationMin?: number | undefined;
+  offPeakBatchCapacity?: number | undefined;
+  offPeakBatchDurationMin?: number | undefined;
 }
 
 export interface WorkerQueueEntryRecord {
@@ -144,7 +174,9 @@ export interface WorkerActivityRecord {
     | "TICKET_EDITED"
     | "QUEUE_STATUS"
     | "BATCH_EVENT"
-    | "INCIDENT";
+    | "INCIDENT"
+    | "STAFF_SIGNOUT"
+    | "PASSWORD_CHANGED";
   referenceCode: string;
   summary: string;
   statusBadge: string;

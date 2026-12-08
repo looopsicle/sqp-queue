@@ -2,7 +2,7 @@
 
 import React from "react";
 import { WorkerConfigPayload, WorkerQrAttractionId } from "../../data/dbTypes";
-import { BUNDLING_OPTIONS, WorkerReceiptMode } from "./workerTypes";
+import { WorkerReceiptMode } from "./workerTypes";
 
 interface WorkerCreateQrFormProps {
   config: WorkerConfigPayload;
@@ -303,39 +303,40 @@ export function WorkerCreateQrForm({
             </div>
 
             <div>
-              <label
-                htmlFor="worker-mode-bundling"
-                className="flex items-center gap-2 text-[14px] font-semibold text-[#617368] mb-1.5 cursor-pointer"
-              >
-                <input
-                  id="worker-mode-bundling"
-                  type="radio"
-                  name="receiptMode"
-                  checked={receiptMode === "bundling"}
-                  onChange={() => onChangeReceiptMode("bundling")}
-                  className="accent-[#4D8B45] w-4 h-4"
-                />
-                Gunakan Tiket Bundling *
-              </label>
-              <select
+              <div className="flex items-center justify-between gap-2 mb-1.5">
+                <label
+                  htmlFor="worker-mode-bundling"
+                  className="flex items-center gap-2 text-[14px] font-semibold text-[#617368] cursor-pointer"
+                >
+                  <input
+                    id="worker-mode-bundling"
+                    type="radio"
+                    name="receiptMode"
+                    checked={receiptMode === "bundling"}
+                    onChange={() => onChangeReceiptMode("bundling")}
+                    className="accent-[#4D8B45] w-4 h-4"
+                  />
+                  Tiket Bundling (Input Manual) *
+                </label>
+                <span className="rounded-full bg-[#FEF6E0] px-2 py-0.5 text-[10px] font-bold text-[#9C6500]">
+                  Tanpa OCR
+                </span>
+              </div>
+              <input
                 id="worker-bundling-select"
                 name="bundlingName"
-                aria-label="Pilih paket tiket bundling"
+                type="text"
+                aria-label="Input manual paket tiket bundling"
                 disabled={receiptMode !== "bundling"}
                 value={selectedBundling}
                 onChange={(e) => onChangeBundling(e.target.value)}
-                className={`w-full h-[47px] px-3 rounded-[9px] border text-[14px] font-semibold transition-colors ${
+                placeholder="Contoh: Bundling Express + Roll Glider"
+                className={`w-full h-[47px] px-3.5 rounded-[9px] border text-[14px] font-semibold transition-colors ${
                   receiptMode === "bundling"
                     ? "bg-white border-[#DFE8DD] text-[#263A2F]"
-                    : "bg-[#D2D4D2] border-[#DFE8DD] text-[#263A2F]"
+                    : "bg-[#E8E8E8] border-[#DFE8DD] text-[#617368]"
                 }`}
-              >
-                {BUNDLING_OPTIONS.map((b) => (
-                  <option key={b.label} value={b.label}>
-                    {b.label}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
           </div>
 

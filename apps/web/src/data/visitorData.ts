@@ -62,8 +62,16 @@ export interface VisitorTicket {
   estimatedBoardingTime: string;
   joinedQueueAt: string;
   usedDateText?: string;
+  usedAt?: string;
+  completedSubActivities?: string[];
+  bundlingName?: string;
+  estimatedWaitMinutes?: number;
+  peopleAheadCount?: number;
   expiresAt?: string;
   isExpired?: boolean;
+  queueCallStatus?: "QUEUED" | "CALLED" | "COMPLETED" | "MISSED";
+  calledAt?: string;
+  calledTicketNumber?: string;
 }
 
 export interface SampleReceiptPreset {

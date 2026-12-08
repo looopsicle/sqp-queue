@@ -1,7 +1,8 @@
 "use client";
 
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
+import { useLivePolling } from "../../../components/admin/useLivePolling";
 import {
   AdminAttractionId,
   AdminAttractionSummary,
@@ -27,18 +28,7 @@ export default function QueuesPage() {
     setAttractions(res.data.attractions);
   }, []);
 
-  useEffect(() => {
-    const t = window.setTimeout(() => {
-      void loadQueues();
-    }, 0);
-    const interval = window.setInterval(() => {
-      void loadQueues();
-    }, 5000);
-    return () => {
-      window.clearTimeout(t);
-      window.clearInterval(interval);
-    };
-  }, [loadQueues]);
+  useLivePolling(loadQueues, 2500);
 
   async function updateStatus(
     id: AdminAttractionId,

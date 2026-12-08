@@ -8,6 +8,11 @@ import {
   adminFetch,
   formatTimeWib,
 } from "../../../lib/adminApi";
+import { isAttractionVisible } from "../../../lib/featureFlags";
+
+const VISIBLE_ADMIN_ATTRACTIONS = ADMIN_ATTRACTIONS.filter((a) =>
+  isAttractionVisible(a.id)
+);
 
 interface AttractionBreakdown {
   attractionId: string;
@@ -119,9 +124,13 @@ export default function ReportsPage() {
   const activeRows =
     dataMode === "dummy"
       ? DUMMY_BREAKDOWN.filter(
-          (r) => attractionFilter === "all" || r.attractionId === attractionFilter
+          (r) =>
+            isAttractionVisible(r.attractionId) &&
+            (attractionFilter === "all" || r.attractionId === attractionFilter)
         )
-      : report?.breakdownByAttraction ?? [];
+      : (report?.breakdownByAttraction ?? []).filter((r) =>
+          isAttractionVisible(r.attractionId)
+        );
 
   const totalCreated = activeRows.reduce((s, r) => s + r.ticketsCreated, 0);
   const totalUsed = activeRows.reduce((s, r) => s + r.ticketsUsed, 0);
@@ -135,20 +144,23 @@ export default function ReportsPage() {
     totalCreated > 0 ? ((totalCancelled / totalCreated) * 100).toFixed(1) : "0.0";
   const maxBar = Math.max(10, ...activeRows.map((r) => r.ticketsCreated));
 
-  // Build SVG conic-gradient style for donut distribution
-  let accumulatedPct = 0;
-  const donutSegments = activeRows.map((r, idx) => {
+  // Build SVG conic-gradient style for donut distribution without mutating a local counter
+  const donutSegments = activeRows.reduce<
+    Array<AttractionBreakdown & { sharePct: number; color: string; stop: string; end: number }>
+  >((acc, r, idx) => {
     const share = totalCreated > 0 ? (r.ticketsCreated / totalCreated) * 100 : 0;
-    const start = accumulatedPct;
-    accumulatedPct += share;
+    const start = acc.length > 0 ? acc[acc.length - 1].end : 0;
+    const end = start + share;
     const color = DONUT_COLORS[idx % DONUT_COLORS.length];
-    return {
+    acc.push({
       ...r,
       sharePct: Math.round(share),
       color,
-      stop: `${color} ${start.toFixed(1)}% ${accumulatedPct.toFixed(1)}%`,
-    };
-  });
+      stop: `${color} ${start.toFixed(1)}% ${end.toFixed(1)}%`,
+      end,
+    });
+    return acc;
+  }, []);
   const donutGradient =
     donutSegments.length > 0 && totalCreated > 0
       ? `conic-gradient(${donutSegments.map((d) => d.stop).join(", ")})`
@@ -439,7 +451,7 @@ export default function ReportsPage() {
             className="mt-1 w-full rounded-xl border border-[#DCE4D8] px-3 py-2 text-sm"
           >
             <option value="all">Semua Atraksi</option>
-            {ADMIN_ATTRACTIONS.map((a) => (
+            {VISIBLE_ADMIN_ATTRACTIONS.map((a) => (
               <option key={a.id} value={a.id}>
                 {a.name}
               </option>

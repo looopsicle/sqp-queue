@@ -2,19 +2,21 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useRef, useState } from "react";
 import { ModalDialog } from "../../../components/ModalDialog";
 import { useAccessibleFormValidation } from "../../../components/admin/useAccessibleFormValidation";
+import { useLivePolling } from "../../../components/admin/useLivePolling";
 import {
   AdminAttractionSummary,
   adminFetch,
 } from "../../../lib/adminApi";
+import { isAttractionVisible } from "../../../lib/featureFlags";
 
 const PRESET_RIDE_IMAGES = [
-  { label: "SQP Express", url: "/assets/visitor/sqp-express.png" },
-  { label: "Adventure Ropes", url: "/assets/visitor/adventure-ropes.png" },
-  { label: "Wall Climbing", url: "/assets/visitor/wall-climbing.png" },
-];
+  { id: "sqp-express", label: "SQP Express", url: "/assets/visitor/sqp-express.png" },
+  { id: "adventure-ropes", label: "Adventure Ropes", url: "/assets/visitor/adventure-ropes.png" },
+  { id: "wall-climbing", label: "Wall Climbing", url: "/assets/visitor/wall-climbing.png" },
+].filter((item) => isAttractionVisible(item.id));
 
 const RIDE_TYPES = [
   "Mini Train",
@@ -56,9 +58,10 @@ export default function AttractionsPage() {
 
   const [addOpen, setAddOpen] = useState(false);
   const [editTarget, setEditTarget] = useState<AdminAttractionSummary | null>(null);
-  const [detailTarget, setDetailTarget] = useState<AdminAttractionSummary | null>(null);
+  const [detailTargetId, setDetailTargetId] = useState<string | null>(null);
   const [deleteTarget, setDeleteTarget] = useState<AdminAttractionSummary | null>(null);
   const [form, setForm] = useState<AttractionFormState>(EMPTY_FORM);
+  const detailTarget = attractions.find((a) => a.id === detailTargetId) ?? null;
 
   const addFormRef = useRef<HTMLFormElement | null>(null);
   const editFormRef = useRef<HTMLFormElement | null>(null);
@@ -78,12 +81,7 @@ export default function AttractionsPage() {
     setAttractions(res.data.attractions);
   }, []);
 
-  useEffect(() => {
-    const t = window.setTimeout(() => {
-      void loadAttractions();
-    }, 0);
-    return () => window.clearTimeout(t);
-  }, [loadAttractions]);
+  useLivePolling(loadAttractions, 2500);
 
   function openAddModal() {
     setForm(EMPTY_FORM);
@@ -92,7 +90,7 @@ export default function AttractionsPage() {
   }
 
   function openEditModal(a: AdminAttractionSummary) {
-    setDetailTarget(null);
+    setDetailTargetId(null);
     setError("");
     setForm({
       name: a.name,
@@ -189,7 +187,7 @@ export default function AttractionsPage() {
     }
     const deletedName = deleteTarget.name;
     setDeleteTarget(null);
-    setDetailTarget(null);
+    setDetailTargetId(null);
     setFeedback(`Wahana "${deletedName}" telah dihapus.`);
     void loadAttractions();
   }
@@ -290,7 +288,7 @@ export default function AttractionsPage() {
                     </button>
                     <button
                       type="button"
-                      onClick={() => setDetailTarget(a)}
+                      onClick={() => setDetailTargetId(a.id)}
                       className="cursor-pointer rounded-xl bg-[#4D8B45] px-3 py-2 text-xs font-bold text-white hover:bg-[#3F783B]"
                     >
                       Lihat Detail
@@ -689,7 +687,7 @@ export default function AttractionsPage() {
       {/* Modal 3: Detail Wahana (Figma 275:235) */}
       <ModalDialog
         open={Boolean(detailTarget)}
-        onClose={() => setDetailTarget(null)}
+        onClose={() => setDetailTargetId(null)}
         ariaLabelledBy="detail-wahana-title"
         closedBy="any"
       >
@@ -707,7 +705,7 @@ export default function AttractionsPage() {
               <button
                 type="button"
                 autoFocus
-                onClick={() => setDetailTarget(null)}
+                onClick={() => setDetailTargetId(null)}
                 aria-label="Tutup detail wahana"
                 className="cursor-pointer rounded-lg px-2 py-1 text-sm font-bold text-[#5B6B82] hover:bg-[#F4F6F9]"
               >
@@ -771,7 +769,7 @@ export default function AttractionsPage() {
                   type="button"
                   onClick={() => {
                     const target = detailTarget;
-                    setDetailTarget(null);
+                    setDetailTargetId(null);
                     setDeleteTarget(target);
                   }}
                   className="mr-auto cursor-pointer rounded-xl border border-red-200 bg-red-50 px-4 py-2 text-sm font-bold text-[#C94B3C] hover:bg-red-100"
@@ -781,7 +779,7 @@ export default function AttractionsPage() {
               )}
               <button
                 type="button"
-                onClick={() => setDetailTarget(null)}
+                onClick={() => setDetailTargetId(null)}
                 className="cursor-pointer rounded-xl border border-[#DCE4D8] bg-white px-4 py-2 text-sm font-bold text-[#5B6B82]"
               >
                 Tutup

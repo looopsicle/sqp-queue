@@ -1,6 +1,31 @@
 import { prisma } from "./prisma.js";
 
 export const PARK_ATTRACTION_CATALOG_ROW_ID = "__park-attraction-catalog__";
+export const PARK_VISIT_MODE_ROW_ID = "__park-visit-mode__";
+export const DEFAULT_PEAK_BATCH_CAPACITY = 15;
+export const DEFAULT_PEAK_BATCH_DURATION_MIN = 60;
+
+export type VisitMode = "OFF_PEAK" | "PEAK";
+export type GlobalVisitMode = "PER_RIDE" | "PEAK" | "OFF_PEAK";
+
+export interface ParkVisitModeSettings {
+  globalMode: GlobalVisitMode;
+  defaultPeakCapacity: number;
+  defaultPeakDurationMin: number;
+  updatedAt: string;
+}
+
+export interface EffectiveRideVisitMode {
+  rideVisitMode: VisitMode;
+  globalMode: GlobalVisitMode;
+  effectiveVisitMode: VisitMode;
+  activeBatchCapacity: number;
+  activeBatchDurationMin: number;
+  peakBatchCapacity: number;
+  peakBatchDurationMin: number;
+  offPeakBatchCapacity: number;
+  offPeakBatchDurationMin: number;
+}
 
 export interface AttractionProfileItem {
   id: string;
@@ -13,6 +38,9 @@ export interface AttractionProfileItem {
   closeTime: string;
   imageUrl: string;
   isCore: boolean;
+  visitMode?: VisitMode | undefined;
+  peakBatchCapacity?: number | undefined;
+  peakBatchDurationMin?: number | undefined;
 }
 
 export const DEFAULT_CORE_ATTRACTIONS: AttractionProfileItem[] = [
@@ -27,6 +55,9 @@ export const DEFAULT_CORE_ATTRACTIONS: AttractionProfileItem[] = [
     closeTime: "18:00",
     imageUrl: "/assets/visitor/sqp-express.png",
     isCore: true,
+    visitMode: "OFF_PEAK",
+    peakBatchCapacity: DEFAULT_PEAK_BATCH_CAPACITY,
+    peakBatchDurationMin: DEFAULT_PEAK_BATCH_DURATION_MIN,
   },
   {
     id: "adventure-ropes",
@@ -39,6 +70,9 @@ export const DEFAULT_CORE_ATTRACTIONS: AttractionProfileItem[] = [
     closeTime: "18:00",
     imageUrl: "/assets/visitor/adventure-ropes.png",
     isCore: true,
+    visitMode: "OFF_PEAK",
+    peakBatchCapacity: DEFAULT_PEAK_BATCH_CAPACITY,
+    peakBatchDurationMin: DEFAULT_PEAK_BATCH_DURATION_MIN,
   },
   {
     id: "wall-climbing",
@@ -51,6 +85,9 @@ export const DEFAULT_CORE_ATTRACTIONS: AttractionProfileItem[] = [
     closeTime: "18:00",
     imageUrl: "/assets/visitor/wall-climbing.png",
     isCore: true,
+    visitMode: "OFF_PEAK",
+    peakBatchCapacity: DEFAULT_PEAK_BATCH_CAPACITY,
+    peakBatchDurationMin: DEFAULT_PEAK_BATCH_DURATION_MIN,
   },
 ];
 
@@ -152,6 +189,9 @@ export async function upsertAttractionProfile(
     closeTime?: string | undefined;
     imageUrl?: string | undefined;
     operationalStatus?: "BUKA" | "JEDA" | "TUTUP" | undefined;
+    visitMode?: VisitMode | undefined;
+    peakBatchCapacity?: number | undefined;
+    peakBatchDurationMin?: number | undefined;
   },
   staffId?: string
 ): Promise<AttractionProfileItem | null> {
@@ -177,6 +217,22 @@ export async function upsertAttractionProfile(
     openTime: normalizeTime(input.openTime, existing.openTime),
     closeTime: normalizeTime(input.closeTime, existing.closeTime),
     imageUrl: input.imageUrl?.trim() || existing.imageUrl,
+    visitMode:
+      input.visitMode === "PEAK" || input.visitMode === "OFF_PEAK"
+        ? input.visitMode
+        : existing.visitMode ?? "OFF_PEAK",
+    peakBatchCapacity:
+      typeof input.peakBatchCapacity === "number" &&
+      Number.isFinite(input.peakBatchCapacity) &&
+      input.peakBatchCapacity > 0
+        ? Math.min(200, Math.round(input.peakBatchCapacity))
+        : existing.peakBatchCapacity ?? DEFAULT_PEAK_BATCH_CAPACITY,
+    peakBatchDurationMin:
+      typeof input.peakBatchDurationMin === "number" &&
+      Number.isFinite(input.peakBatchDurationMin) &&
+      input.peakBatchDurationMin > 0
+        ? Math.min(240, Math.round(input.peakBatchDurationMin))
+        : existing.peakBatchDurationMin ?? DEFAULT_PEAK_BATCH_DURATION_MIN,
   };
 
   const nextCatalog = [...catalog];
@@ -214,6 +270,121 @@ export async function upsertAttractionProfile(
   }
 
   return updated;
+}
+
+export async function getParkVisitModeSettings(): Promise<ParkVisitModeSettings> {
+  const fallback: ParkVisitModeSettings = {
+    globalMode: "PER_RIDE",
+    defaultPeakCapacity: DEFAULT_PEAK_BATCH_CAPACITY,
+    defaultPeakDurationMin: DEFAULT_PEAK_BATCH_DURATION_MIN,
+    updatedAt: new Date(0).toISOString(),
+  };
+  try {
+    const row = await prisma.rideOperationalConfig.findUnique({
+      where: { id: PARK_VISIT_MODE_ROW_ID },
+    });
+    if (!row?.displayName) return fallback;
+    const parsed = JSON.parse(row.displayName) as Partial<ParkVisitModeSettings>;
+    const globalMode: GlobalVisitMode =
+      parsed.globalMode === "PEAK" ||
+      parsed.globalMode === "OFF_PEAK" ||
+      parsed.globalMode === "PER_RIDE"
+        ? parsed.globalMode
+        : "PER_RIDE";
+    return {
+      globalMode,
+      defaultPeakCapacity:
+        typeof parsed.defaultPeakCapacity === "number" &&
+        parsed.defaultPeakCapacity > 0
+          ? Math.min(200, Math.round(parsed.defaultPeakCapacity))
+          : DEFAULT_PEAK_BATCH_CAPACITY,
+      defaultPeakDurationMin:
+        typeof parsed.defaultPeakDurationMin === "number" &&
+        parsed.defaultPeakDurationMin > 0
+          ? Math.min(240, Math.round(parsed.defaultPeakDurationMin))
+          : DEFAULT_PEAK_BATCH_DURATION_MIN,
+      updatedAt: row.updatedAt.toISOString(),
+    };
+  } catch {
+    return fallback;
+  }
+}
+
+export async function setParkVisitModeSettings(
+  input: { globalMode: GlobalVisitMode },
+  staffId?: string
+): Promise<ParkVisitModeSettings> {
+  const current = await getParkVisitModeSettings();
+  const next: ParkVisitModeSettings = {
+    globalMode: input.globalMode,
+    defaultPeakCapacity: current.defaultPeakCapacity,
+    defaultPeakDurationMin: current.defaultPeakDurationMin,
+    updatedAt: new Date().toISOString(),
+  };
+  await prisma.rideOperationalConfig.upsert({
+    where: { id: PARK_VISIT_MODE_ROW_ID },
+    update: {
+      displayName: JSON.stringify(next),
+      operationalStatus: "VISIT_MODE",
+      updatedByStaffId: staffId ?? null,
+    },
+    create: {
+      id: PARK_VISIT_MODE_ROW_ID,
+      displayName: JSON.stringify(next),
+      operationalStatus: "VISIT_MODE",
+      activeBatchCode: "VM-0",
+      nextBatchSeq: 0,
+      updatedByStaffId: staffId ?? null,
+    },
+  });
+  return next;
+}
+
+export async function resolveEffectiveRideVisitMode(
+  attractionId: string,
+  profile?: AttractionProfileItem,
+  globalSettings?: ParkVisitModeSettings
+): Promise<EffectiveRideVisitMode> {
+  const [resolvedProfile, resolvedGlobal] = await Promise.all([
+    profile
+      ? Promise.resolve(profile)
+      : getAttractionCatalog().then((items) =>
+          items.find((item) => item.id === attractionId)
+        ),
+    globalSettings ? Promise.resolve(globalSettings) : getParkVisitModeSettings(),
+  ]);
+
+  const rideVisitMode: VisitMode =
+    resolvedProfile?.visitMode === "PEAK" ? "PEAK" : "OFF_PEAK";
+  const effectiveVisitMode: VisitMode =
+    resolvedGlobal.globalMode === "PEAK"
+      ? "PEAK"
+      : resolvedGlobal.globalMode === "OFF_PEAK"
+        ? "OFF_PEAK"
+        : rideVisitMode;
+
+  const peakBatchCapacity =
+    resolvedProfile?.peakBatchCapacity ?? resolvedGlobal.defaultPeakCapacity;
+  const peakBatchDurationMin =
+    resolvedProfile?.peakBatchDurationMin ?? resolvedGlobal.defaultPeakDurationMin;
+  const offPeakBatchCapacity = resolvedProfile?.capacity ?? 100;
+  const offPeakBatchDurationMin = resolvedProfile?.sessionDurationMin ?? 10;
+
+  return {
+    rideVisitMode,
+    globalMode: resolvedGlobal.globalMode,
+    effectiveVisitMode,
+    activeBatchCapacity:
+      effectiveVisitMode === "PEAK" ? peakBatchCapacity : offPeakBatchCapacity,
+    activeBatchDurationMin:
+      effectiveVisitMode === "PEAK"
+        ? peakBatchDurationMin
+        : offPeakBatchDurationMin,
+    peakBatchCapacity,
+    peakBatchDurationMin,
+    offPeakBatchCapacity,
+    offPeakBatchDurationMin,
+  };
 }
 
 export async function createCustomAttraction(

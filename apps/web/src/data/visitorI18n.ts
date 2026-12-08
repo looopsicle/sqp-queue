@@ -88,6 +88,9 @@ export interface VisitorCopy {
     registeredActivities: string;
     queuesBadge: string;
     tapToView: string;
+    courseDoneBadge: string;
+    finishEarlyCta: string;
+    finishEarlyHint: string;
     activities: {
       id: "kiddy-rope" | "rope-course" | "roll-glider";
       name: string;
@@ -376,6 +379,9 @@ export const VISITOR_COPY: Record<VisitorLang, VisitorCopy> = {
       registeredActivities: "Registered Activities",
       queuesBadge: "3 Queues",
       tapToView: "Tap to view queue status",
+      courseDoneBadge: "Redeemed",
+      finishEarlyCta: "Finish Adventure Ropes",
+      finishEarlyHint: "Already finished playing without Roll Glider? Tap above to move this ticket to My History.",
       activities: [
         { id: "kiddy-rope", name: "Kiddy Rope", code: "KR" },
         { id: "rope-course", name: "Rope Course", code: "RC" },
@@ -396,8 +402,8 @@ export const VISITOR_COPY: Record<VisitorLang, VisitorCopy> = {
       joinedAt: (time) => `You joined queue at ${time}`,
       redeemBeforeBoarding: "Redeem this ticket before boarding",
       joinQueue: "Join Queue",
-      confirmTicket: "Confirm",
-      confirmedBadge: "Confirmed",
+      confirmTicket: "Redeem",
+      confirmedBadge: "Redeemed",
       ticketExpired: "Ticket Expired",
       rideClosed: "Ride Closed",
       ridePaused: "Queue Paused",
@@ -407,12 +413,12 @@ export const VISITOR_COPY: Record<VisitorLang, VisitorCopy> = {
       joinModalTitle: "Join the Queue?",
       joinModalBody: (attractionName) =>
         `Are you sure you want to join the ${attractionName} queue?`,
-      joinModalNote: "Your queue number will be assigned once you confirm.",
+      joinModalNote: "Your live queue number will be assigned once you confirm.",
       joinModalConfirm: "Yes, Join Queue",
-      confirmModalTitle: "Confirm This Ticket?",
+      confirmModalTitle: "Redeem This Ticket?",
       confirmModalBody:
-        "Are you sure you want to confirm this ticket? This action cannot be undone.",
-      confirmModalYes: "Yes, Confirm",
+        "Are you sure you want to redeem this ticket? Usage history & timestamps will be saved to My History.",
+      confirmModalYes: "Yes, Redeem",
       cancel: "Cancel",
       expiredWarning:
         "This ticket has expired after today's park closing time.",
@@ -434,9 +440,9 @@ export const VISITOR_COPY: Record<VisitorLang, VisitorCopy> = {
       emptyActiveTitle: "No active tickets",
       emptyActiveDesc: "Scan a claim QR or explore attractions to add tickets.",
       emptyHistoryTitle: "No ticket history yet",
-      emptyHistoryDesc: "Confirmed rides will appear here.",
+      emptyHistoryDesc: "Redeemed rides will appear here — tap any card to view proof.",
       viewTicket: "View Ticket",
-      usedBadge: "Used",
+      usedBadge: "Redeemed",
       todayLabel: "Today",
       wallClaimHomeSummary: "1 Person",
       wallClaimListSummary: "1 Ticket • 1 Guest",
@@ -459,7 +465,7 @@ export const VISITOR_COPY: Record<VisitorLang, VisitorCopy> = {
       googleUpgradeTitle: "Sign in with Google",
       googleUpgradeSub: "Save & sync your guest tickets permanently",
       historyTitle: "Ticket History",
-      historySub: "View your past & confirmed rides",
+      historySub: "View your past & redeemed rides",
       languageTitle: "Language",
       languageSub: "Switch between English & Bahasa Indonesia",
       workerPortalTitle: "Staff Portal (/worker)",
@@ -685,6 +691,9 @@ export const VISITOR_COPY: Record<VisitorLang, VisitorCopy> = {
       registeredActivities: "Aktivitas Terdaftar",
       queuesBadge: "3 Antrean",
       tapToView: "Ketuk untuk melihat status antrean",
+      courseDoneBadge: "Redeemed",
+      finishEarlyCta: "Selesai Bermain Adventure Ropes",
+      finishEarlyHint: "Sudah selesai tanpa naik Roll Glider? Tekan tombol di atas untuk memindahkan tiket ke Riwayat.",
       activities: [
         { id: "kiddy-rope", name: "Kiddy Rope", code: "KR" },
         { id: "rope-course", name: "Rope Course", code: "RC" },
@@ -705,8 +714,8 @@ export const VISITOR_COPY: Record<VisitorLang, VisitorCopy> = {
       joinedAt: (time) => `Kamu masuk antrean pukul ${time}`,
       redeemBeforeBoarding: "Tunjukkan tiket ini sebelum naik",
       joinQueue: "Masuk Antrean",
-      confirmTicket: "Konfirmasi",
-      confirmedBadge: "Terkonfirmasi",
+      confirmTicket: "Redeem",
+      confirmedBadge: "Redeemed",
       ticketExpired: "Tiket Expired",
       rideClosed: "Wahana Tutup",
       ridePaused: "Antrean Dijeda",
@@ -716,12 +725,12 @@ export const VISITOR_COPY: Record<VisitorLang, VisitorCopy> = {
       joinModalTitle: "Masuk Antrean?",
       joinModalBody: (attractionName) =>
         `Apakah kamu yakin ingin masuk antrean ${attractionName}?`,
-      joinModalNote: "Nomor antreanmu akan diberikan setelah kamu mengonfirmasi.",
+      joinModalNote: "Nomor antrean live akan diberikan setelah kamu masuk antrean.",
       joinModalConfirm: "Ya, Masuk Antrean",
-      confirmModalTitle: "Konfirmasi Tiket Ini?",
+      confirmModalTitle: "Redeem Tiket Ini?",
       confirmModalBody:
-        "Apakah kamu yakin ingin mengonfirmasi tiket ini? Tindakan ini tidak dapat dibatalkan.",
-      confirmModalYes: "Ya, Konfirmasi",
+        "Apakah kamu yakin ingin me-redeem tiket ini? Riwayat & waktu pemakaian akan tersimpan di Riwayat.",
+      confirmModalYes: "Ya, Redeem",
       cancel: "Batal",
       expiredWarning:
         "Tiket ini sudah kedaluwarsa karena melewati jam tutup wahana hari ini.",
@@ -743,9 +752,9 @@ export const VISITOR_COPY: Record<VisitorLang, VisitorCopy> = {
       emptyActiveTitle: "Belum ada tiket aktif",
       emptyActiveDesc: "Pindai QR klaim atau jelajahi wahana untuk menambah tiket.",
       emptyHistoryTitle: "Belum ada riwayat tiket",
-      emptyHistoryDesc: "Wahana yang sudah dikonfirmasi akan muncul di sini.",
+      emptyHistoryDesc: "Wahana yang sudah di-redeem akan muncul di sini.",
       viewTicket: "Lihat Tiket",
-      usedBadge: "Dipakai",
+      usedBadge: "Redeemed",
       todayLabel: "Hari Ini",
       wallClaimHomeSummary: "1 Orang",
       wallClaimListSummary: "1 Tiket • 1 Pengunjung",
@@ -768,7 +777,7 @@ export const VISITOR_COPY: Record<VisitorLang, VisitorCopy> = {
       googleUpgradeTitle: "Masuk Dengan Google",
       googleUpgradeSub: "Simpan & sinkronkan tiket tamumu secara permanen",
       historyTitle: "Riwayat Tiket",
-      historySub: "Lihat riwayat wahana yang sudah digunakan",
+      historySub: "Lihat riwayat wahana yang sudah di-redeem",
       languageTitle: "Bahasa",
       languageSub: "Pilih tampilan English atau Indonesia",
       workerPortalTitle: "Portal Petugas (/worker)",

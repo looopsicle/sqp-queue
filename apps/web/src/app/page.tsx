@@ -42,6 +42,16 @@ import {
 } from "../components/visitor/VisitorOnboardingScreens";
 import { HomeTicketCarousel } from "../components/visitor/HomeTicketCarousel";
 import { AdventureRopesQueuesHub } from "../components/visitor/AdventureRopesQueuesHub";
+import { isAttractionVisible } from "../lib/featureFlags";
+import {
+  BrowserNotifPermissionState,
+  getBrowserNotificationPermission,
+  playCallChime,
+  requestBrowserNotificationPermission,
+  sendBrowserCallNotification,
+  triggerCallVibration,
+  unlockCallChimeAudio,
+} from "../lib/visitorCallAlert";
 
 type ActiveScreen =
   | "login"
@@ -151,26 +161,20 @@ export default function VisitorPortalApp() {
     width: 390,
   });
 
-  // Navigation & Auth Session State
+  // Navigation & Auth Session State (Pure Temporary Guest Mode — No Google OAuth)
   const [sessionChecked, setSessionChecked] = useState(false);
   const [activeScreen, setActiveScreen] = useState<ActiveScreen>("login");
   const [authMode, setAuthMode] = useState<AuthMode>("guest");
-  const [googleOAuthEnabled, setGoogleOAuthEnabled] = useState(false);
   const [isAuthLoading, setIsAuthLoading] = useState(false);
-  const [showGoogleOAuthChooser, setShowGoogleOAuthChooser] = useState(false);
 
   // Database Synced Account & Worker QR State
   const [currentAccountId, setCurrentAccountId] = useState<string>("");
-  const [dbAccounts, setDbAccounts] = useState<DbAccountPublic[]>([]);
   const [availableWorkerQrs, setAvailableWorkerQrs] = useState<
     WorkerQrTicketRecord[]
   >([]);
   const [isSyncingDb, setIsSyncingDb] = useState<boolean>(false);
-  const publicGoogleClientId =
-    process.env.NEXT_PUBLIC_GOOGLE_CLIENT_ID?.trim() || "";
-  const useLiveGsi = Boolean(googleOAuthEnabled && publicGoogleClientId);
-  const chooserGsiRef = useRef<HTMLDivElement | null>(null);
-  const [chooserGsiReady, setChooserGsiReady] = useState(false);
+  const [showPermissionsModal, setShowPermissionsModal] = useState(false);
+  const [isFinishingRopesEarly, setIsFinishingRopesEarly] = useState(false);
   const [rideStatuses, setRideStatuses] = useState<
     Record<AttractionId, RideOperationalStatus>
   >({
@@ -178,6 +182,9 @@ export default function VisitorPortalApp() {
     "adventure-ropes": "BUKA",
     "wall-climbing": "BUKA",
   });
+  const [rideStatusSummaries, setRideStatusSummaries] = useState<
+    Partial<Record<AttractionId, RideOperationalSummary>>
+  >({});
   const [adventureRopesRainSuspended, setAdventureRopesRainSuspended] =
     useState(false);
 
@@ -226,6 +233,12 @@ export default function VisitorPortalApp() {
     "qr-claim"
   );
   const [toastMessage, setToastMessage] = useState<string | null>(null);
+  const [calledAlertTicket, setCalledAlertTicket] =
+    useState<VisitorTicket | null>(null);
+  const [browserNotifPermission, setBrowserNotifPermission] =
+    useState<BrowserNotifPermissionState>("default");
+  const notifiedCallKeysRef = useRef<Set<string>>(new Set());
+  const notifiedMissedKeysRef = useRef<Set<string>>(new Set());
 
   // Worker QR Claim Scanner State
   const [qrCodeInput, setQrCodeInput] = useState<string>("");
@@ -246,7 +259,26 @@ export default function VisitorPortalApp() {
     const initTimer = window.setTimeout(() => {
       updateDevice();
       setVlmCaps(detectBrowserVlmCapabilities());
+      setBrowserNotifPermission(getBrowserNotificationPermission());
       try {
+        const storedCalled = window.sessionStorage.getItem("sqp_notified_calls");
+        if (storedCalled) {
+          const parsed = JSON.parse(storedCalled) as unknown;
+          if (Array.isArray(parsed)) {
+            notifiedCallKeysRef.current = new Set(
+              parsed.filter((item): item is string => typeof item === "string")
+            );
+          }
+        }
+        const storedMissed = window.sessionStorage.getItem("sqp_notified_missed");
+        if (storedMissed) {
+          const parsed = JSON.parse(storedMissed) as unknown;
+          if (Array.isArray(parsed)) {
+            notifiedMissedKeysRef.current = new Set(
+              parsed.filter((item): item is string => typeof item === "string")
+            );
+          }
+        }
         const storedLang = window.localStorage.getItem("sqp_visitor_lang");
         if (storedLang === "id" || storedLang === "en") {
           setLang(storedLang);
@@ -304,7 +336,7 @@ export default function VisitorPortalApp() {
   const [showNewPassword, setShowNewPassword] = useState(false);
 
   const holderDisplayName =
-    authMode === "guest" ? copy.profile.guestName : userProfile.username || "Visitor";
+    userProfile.fullName?.trim() || copy.profile.guestName;
 
   const triggerToast = useCallback((msg: string) => {
     setToastMessage(msg);
@@ -335,10 +367,8 @@ export default function VisitorPortalApp() {
       },
       options?: { persistAccountId?: boolean }
     ) => {
-      if (typeof data.googleOAuthEnabled === "boolean") {
-        setGoogleOAuthEnabled(data.googleOAuthEnabled);
-      }
       if (data.rideStatuses) {
+        setRideStatusSummaries(data.rideStatuses);
         setRideStatuses({
           "sqp-express":
             data.rideStatuses["sqp-express"]?.operationalStatus ?? "BUKA",
@@ -350,9 +380,6 @@ export default function VisitorPortalApp() {
         setAdventureRopesRainSuspended(
           Boolean(data.rideStatuses["adventure-ropes"]?.weatherSuspended)
         );
-      }
-      if (data.accounts) {
-        setDbAccounts(data.accounts);
       }
       if (data.account) {
         setCurrentAccountId(data.account.id);
@@ -371,19 +398,21 @@ export default function VisitorPortalApp() {
             // Ignore storage error
           }
         }
-        if (!data.account.isGuest) {
-          setUserProfile({
-            username: data.account.username,
-            fullName: data.account.fullName,
-            email: data.account.email,
-            phone: data.account.phone,
-          });
-        }
+        setUserProfile({
+          username: data.account.username,
+          fullName: data.account.fullName || copy.profile.guestName,
+          email: data.account.email,
+          phone: data.account.phone,
+        });
       }
       if (data.activeTickets) {
         setTickets(data.activeTickets);
         setSelectedTicketId((prev) => {
-          if (prev && data.activeTickets?.some((t) => t.id === prev)) {
+          if (
+            prev &&
+            (data.activeTickets?.some((t) => t.id === prev) ||
+              data.historyTickets?.some((t) => t.id === prev))
+          ) {
             return prev;
           }
           return data.activeTickets?.[0]?.id || "";
@@ -393,7 +422,7 @@ export default function VisitorPortalApp() {
         setHistoryTickets(data.historyTickets);
       }
     },
-    []
+    [copy.profile.guestName]
   );
 
   const syncAvailableWorkerQrs = useCallback(async () => {
@@ -541,6 +570,14 @@ export default function VisitorPortalApp() {
                   setReadyTicketId(claimData.ticket.id);
                 }
                 setActiveScreen("ticket-ready");
+                try {
+                  if (!window.sessionStorage.getItem("sqp_perms_prompted")) {
+                    window.sessionStorage.setItem("sqp_perms_prompted", "1");
+                    setShowPermissionsModal(true);
+                  }
+                } catch {
+                  setShowPermissionsModal(true);
+                }
               } else {
                 await syncAccountFromDb(activeAccountId);
                 await syncAvailableWorkerQrs();
@@ -593,12 +630,15 @@ export default function VisitorPortalApp() {
     };
   }, []);
 
-  // Background Live Sync with Worker operational status (BUKA / JEDA / TUTUP) & ticket expiry
+  // Background Live Sync with Worker operational status (BUKA / JEDA / TUTUP), queue calls & ticket expiry
   useEffect(() => {
     if (!sessionChecked || !currentAccountId || activeScreen === "login") {
       return;
     }
-    const timer = window.setInterval(async () => {
+    let inFlight = false;
+    const syncOnce = async () => {
+      if (inFlight || document.visibilityState !== "visible") return;
+      inFlight = true;
       try {
         const res = await fetch(
           `/api/db/accounts?accountId=${encodeURIComponent(currentAccountId)}`,
@@ -609,14 +649,129 @@ export default function VisitorPortalApp() {
         }
       } catch {
         // Ignore transient offline hiccup
+      } finally {
+        inFlight = false;
       }
-    }, 5000);
-    return () => window.clearInterval(timer);
+    };
+
+    const timer = window.setInterval(() => {
+      void syncOnce();
+    }, 2500);
+    const onActive = () => {
+      if (document.visibilityState === "visible") {
+        void syncOnce();
+      }
+    };
+    document.addEventListener("visibilitychange", onActive);
+    window.addEventListener("focus", onActive);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener("visibilitychange", onActive);
+      window.removeEventListener("focus", onActive);
+    };
   }, [sessionChecked, currentAccountId, activeScreen, applyAccountPayload]);
+
+  // Trigger in-app alert, chime, vibration, and browser notification when staff/admin calls the visitor
+  useEffect(() => {
+    const calledTickets = tickets.filter(
+      (t) => t.queueStatus === "in_queue" && t.queueCallStatus === "CALLED"
+    );
+    document.title =
+      calledTickets.length > 0
+        ? lang === "id"
+          ? "🔔 Giliran Anda! — SQP Park"
+          : "🔔 It's Your Turn! — SQP Park"
+        : "SQP Park — Virtual Queue";
+
+    const missedTicket = tickets.find((t) => {
+      if (t.queueStatus !== "not_joined" || t.queueCallStatus !== "MISSED") {
+        return false;
+      }
+      const key = `${t.id}:${t.calledAt || "missed"}`;
+      return !notifiedMissedKeysRef.current.has(key);
+    });
+    if (missedTicket) {
+      const missedKey = `${missedTicket.id}:${missedTicket.calledAt || "missed"}`;
+      notifiedMissedKeysRef.current.add(missedKey);
+      try {
+        window.sessionStorage.setItem(
+          "sqp_notified_missed",
+          JSON.stringify(Array.from(notifiedMissedKeysRef.current))
+        );
+      } catch {
+        // Ignore storage error
+      }
+      triggerToast(
+        lang === "id"
+          ? `Giliran ${missedTicket.attractionName} terlewat. Tiket Anda belum terpakai — silakan Gabung Antrean lagi.`
+          : `Your ${missedTicket.attractionName} turn was missed. Your ticket is still unused — please Join Queue again.`
+      );
+    }
+
+    const nextToNotify = calledTickets.find((t) => {
+      const key = `${t.id}:${t.calledAt || "called"}`;
+      return !notifiedCallKeysRef.current.has(key);
+    });
+
+    const syncTimer = window.setTimeout(() => {
+      setCalledAlertTicket((prev) => {
+        if (nextToNotify) return nextToNotify;
+        if (
+          prev &&
+          !tickets.some(
+            (t) =>
+              t.id === prev.id &&
+              t.queueStatus === "in_queue" &&
+              t.queueCallStatus === "CALLED"
+          )
+        ) {
+          return null;
+        }
+        return prev;
+      });
+      setShowUseTicketModal((prev) =>
+        prev && !tickets.some((t) => t.queueStatus === "in_queue")
+          ? false
+          : prev
+      );
+    }, 0);
+
+    if (!nextToNotify) {
+      return () => window.clearTimeout(syncTimer);
+    }
+
+    const callKey = `${nextToNotify.id}:${nextToNotify.calledAt || "called"}`;
+    notifiedCallKeysRef.current.add(callKey);
+    try {
+      window.sessionStorage.setItem(
+        "sqp_notified_calls",
+        JSON.stringify(Array.from(notifiedCallKeysRef.current))
+      );
+    } catch {
+      // Ignore storage error
+    }
+
+    const ticketCode =
+      nextToNotify.calledTicketNumber || nextToNotify.queuePosition;
+    const notifTitle =
+      lang === "id"
+        ? `Giliran Anda Dipanggil — ${nextToNotify.attractionName}`
+        : `It's Your Turn — ${nextToNotify.attractionName}`;
+    const notifBody =
+      lang === "id"
+        ? `Tiket ${ticketCode} dipanggil. Silakan menuju pintu masuk wahana sekarang.`
+        : `Ticket ${ticketCode} is called. Please head to the ride entrance now.`;
+
+    playCallChime();
+    triggerCallVibration();
+    sendBrowserCallNotification(notifTitle, notifBody, callKey);
+    return () => window.clearTimeout(syncTimer);
+  }, [tickets, lang, triggerToast]);
 
   const currentAttraction = getLocalizedAttraction(selectedAttractionId, lang);
   const currentTicket =
     tickets.find((t) => t.id === selectedTicketId) ||
+    historyTickets.find((t) => t.id === selectedTicketId) ||
     tickets[0] ||
     historyTickets[0];
   const readyTicket =
@@ -633,13 +788,16 @@ export default function VisitorPortalApp() {
   };
 
   const openTicketQueueView = (ticketId: string) => {
-    const found = tickets.find((t) => t.id === ticketId);
+    const activeFound = tickets.find((t) => t.id === ticketId);
+    const historyFound = historyTickets.find((t) => t.id === ticketId);
+    const found = activeFound || historyFound;
     if (found) {
       setSelectedTicketId(found.id);
       setSelectedAttractionId(found.attractionId);
       setSelectedRopesSubActivity(null);
       if (
         found.attractionId === "adventure-ropes" &&
+        found.queueStatus !== "used" &&
         found.queueStatus === "in_queue"
       ) {
         setActiveScreen("ropes-queues");
@@ -754,6 +912,7 @@ export default function VisitorPortalApp() {
   const handleConfirmJoinQueue = async () => {
     const ticketId = pendingJoinQueueTicketId;
     if (!ticketId) return;
+    unlockCallChimeAudio();
     setPendingJoinQueueTicketId(null);
 
     const tkt = tickets.find((t) => t.id === ticketId);
@@ -798,6 +957,11 @@ export default function VisitorPortalApp() {
     if (!currentTicket) return;
     setShowUseTicketModal(false);
 
+    const isRopesSubCourse =
+      currentTicket.attractionId === "adventure-ropes" &&
+      Boolean(selectedRopesSubActivity);
+    const subCourse = selectedRopesSubActivity;
+
     try {
       const res = await fetch("/api/db/tickets", {
         method: "PATCH",
@@ -805,28 +969,33 @@ export default function VisitorPortalApp() {
         body: JSON.stringify({
           accountId: currentAccountId,
           ticketId: currentTicket.id,
-          action: "use_ticket",
+          action: isRopesSubCourse ? "complete_sub_activity" : "use_ticket",
+          ...(isRopesSubCourse && subCourse
+            ? { subActivityId: subCourse.id }
+            : {}),
         }),
       });
-      if (res.ok) {
-        applyAccountPayload(await res.json());
-      } else {
-        const usedTicket: VisitorTicket = {
-          ...currentTicket,
-          queueStatus: "used",
-          usedDateText: copy.tickets.todayLabel,
-        };
-        setHistoryTickets((prev) => [usedTicket, ...prev]);
-        setTickets((prev) => prev.filter((t) => t.id !== currentTicket.id));
+      const data = await res.json();
+      if (!res.ok) {
+        triggerToast(data.error || copy.errors.dbConnectFailed);
+        return;
+      }
+      applyAccountPayload(data);
+
+      const updatedTicket: VisitorTicket | undefined = data.ticket;
+      if (isRopesSubCourse && updatedTicket?.queueStatus !== "used") {
+        setSelectedRopesSubActivity(null);
+        setActiveScreen("ropes-queues");
+        triggerToast(
+          lang === "id"
+            ? `${subCourse?.name ?? "Wahana"} selesai di-redeem! Wahana lain tetap tersedia.`
+            : `${subCourse?.name ?? "Activity"} redeemed! Your other courses remain available.`
+        );
+        return;
       }
     } catch {
-      const usedTicket: VisitorTicket = {
-        ...currentTicket,
-        queueStatus: "used",
-        usedDateText: copy.tickets.todayLabel,
-      };
-      setHistoryTickets((prev) => [usedTicket, ...prev]);
-      setTickets((prev) => prev.filter((t) => t.id !== currentTicket.id));
+      triggerToast(copy.errors.dbConnectFailed);
+      return;
     }
 
     setSelectedRopesSubActivity(null);
@@ -834,12 +1003,46 @@ export default function VisitorPortalApp() {
     setActiveScreen("tickets");
     triggerToast(
       lang === "id"
-        ? `Tiket ${currentTicket.attractionName} selesai dikonfirmasi!`
-        : `Ticket for ${currentTicket.attractionName} confirmed!`
+        ? `Tiket ${currentTicket.attractionName} berhasil di-redeem!`
+        : `Ticket for ${currentTicket.attractionName} redeemed!`
     );
   };
 
-  // Persistent Guest & Hybrid Google OAuth Handlers
+  const handleFinishRopesEarly = async () => {
+    if (!currentTicket) return;
+    setIsFinishingRopesEarly(true);
+    try {
+      const res = await fetch("/api/db/tickets", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          accountId: currentAccountId,
+          ticketId: currentTicket.id,
+          action: "finish_ropes_early",
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        triggerToast(data.error || copy.errors.dbConnectFailed);
+        return;
+      }
+      applyAccountPayload(data);
+      setSelectedRopesSubActivity(null);
+      setTicketsTab("my-history");
+      setActiveScreen("tickets");
+      triggerToast(
+        lang === "id"
+          ? "Adventure Ropes selesai & dipindahkan ke Riwayat!"
+          : "Adventure Ropes finished and saved to My History!"
+      );
+    } catch {
+      triggerToast(copy.errors.dbConnectFailed);
+    } finally {
+      setIsFinishingRopesEarly(false);
+    }
+  };
+
+  // Pure Temporary Guest Session Handler (Google OAuth removed per IT Lead security policy)
   const handleContinueAsGuest = async () => {
     setIsAuthLoading(true);
     try {
@@ -853,196 +1056,29 @@ export default function VisitorPortalApp() {
         return;
       }
       applyAccountPayload(data);
-      setShowGoogleOAuthChooser(false);
-      setActiveScreen(data.returningDevice ? "home" : "onboarding");
+      setActiveScreen("home");
+      try {
+        if (!window.sessionStorage.getItem("sqp_perms_prompted")) {
+          window.sessionStorage.setItem("sqp_perms_prompted", "1");
+          setShowPermissionsModal(true);
+        }
+      } catch {
+        setShowPermissionsModal(true);
+      }
       triggerToast(
         lang === "id"
           ? data.returningDevice
             ? "Perangkat tamu dikenali — tiket dipulihkan!"
-            : "Masuk sebagai Tamu"
+            : `Masuk sebagai ${data.account?.fullName || "Tamu"}`
           : data.returningDevice
             ? "Welcome back! Your guest tickets are restored."
-            : "Continuing as Guest"
+            : `Signed in as ${data.account?.fullName || "Guest"}`
       );
     } catch {
       triggerToast(copy.errors.serverConnectFailed);
     } finally {
       setIsAuthLoading(false);
     }
-  };
-
-  const handleGoogleSignInRequest = async (payload: {
-    idToken?: string;
-    accountId?: string;
-  }) => {
-    setIsAuthLoading(true);
-    const wasOnProfile = activeScreen === "profile";
-    try {
-      const res = await fetch("/api/db/visitor-session/google", {
-        method: "POST",
-        credentials: "include",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        triggerToast(data.error || copy.errors.googleSignInFailed);
-        return;
-      }
-      applyAccountPayload(data);
-      setShowGoogleOAuthChooser(false);
-
-      const migratedCount = Number(data.migratedTicketCount || 0);
-      if (wasOnProfile) {
-        setProfileSubView("main");
-        triggerToast(
-          migratedCount > 0
-            ? lang === "id"
-              ? `Akun ditautkan! ${migratedCount} tiket tamu dipindahkan.`
-              : `Signed in! ${migratedCount} guest ticket(s) saved to your account.`
-            : lang === "id"
-              ? `Masuk sebagai ${data.account?.fullName || data.account?.username}`
-              : `Signed in as ${data.account?.fullName || data.account?.username}`
-        );
-      } else {
-        setActiveScreen("onboarding");
-        triggerToast(
-          migratedCount > 0
-            ? lang === "id"
-              ? `Selamat datang! ${migratedCount} tiket tamu tersimpan.`
-              : `Welcome! ${migratedCount} guest ticket(s) synced.`
-            : lang === "id"
-              ? `Masuk sebagai ${data.account?.fullName || data.account?.username}`
-              : `Signed in as ${data.account?.fullName || data.account?.username}`
-        );
-      }
-    } catch {
-      triggerToast(copy.errors.serverConnectFailed);
-    } finally {
-      setIsAuthLoading(false);
-    }
-  };
-
-  const handleGoogleSignInRequestRef = useRef(handleGoogleSignInRequest);
-  useEffect(() => {
-    handleGoogleSignInRequestRef.current = handleGoogleSignInRequest;
-  });
-
-  const initGsiAndRenderChooser = useCallback(() => {
-    if (!useLiveGsi || !publicGoogleClientId) return false;
-    const gsi = window.google?.accounts?.id;
-    if (!gsi) return false;
-    gsi.initialize({
-      client_id: publicGoogleClientId,
-      callback: (res) => {
-        if (res.credential) {
-          void handleGoogleSignInRequestRef.current({ idToken: res.credential });
-        }
-      },
-    });
-    if (chooserGsiRef.current) {
-      chooserGsiRef.current.replaceChildren();
-      gsi.renderButton(chooserGsiRef.current, {
-        theme: "outline",
-        size: "large",
-        shape: "pill",
-        width: 307,
-        text: "continue_with",
-        locale: lang === "id" ? "id" : "en",
-      });
-      setChooserGsiReady(true);
-    }
-    return true;
-  }, [useLiveGsi, publicGoogleClientId, lang]);
-
-  useEffect(() => {
-    if (!showGoogleOAuthChooser || !useLiveGsi || !publicGoogleClientId) {
-      return;
-    }
-    if (initGsiAndRenderChooser()) return;
-
-    const scriptId = "sqp-google-gsi-client";
-    let script = document.getElementById(scriptId) as HTMLScriptElement | null;
-    if (!script) {
-      script = document.createElement("script");
-      script.id = scriptId;
-      script.src = "https://accounts.google.com/gsi/client";
-      script.async = true;
-      script.defer = true;
-      document.head.appendChild(script);
-    }
-    const onLoad = () => {
-      initGsiAndRenderChooser();
-    };
-    script.addEventListener("load", onLoad);
-    return () => {
-      script?.removeEventListener("load", onLoad);
-    };
-  }, [showGoogleOAuthChooser, useLiveGsi, publicGoogleClientId, initGsiAndRenderChooser]);
-
-  const handleProfileGoogleUpgrade = () => {
-    if (!useLiveGsi || !publicGoogleClientId) {
-      setShowGoogleOAuthChooser(true);
-      return;
-    }
-    const triggerPromptOrChooser = () => {
-      const gsi = window.google?.accounts?.id as
-        | (NonNullable<NonNullable<Window["google"]>["accounts"]>["id"] & {
-            prompt?: (
-              cb?: (notification: {
-                isNotDisplayed?: () => boolean;
-                isSkippedMoment?: () => boolean;
-              }) => void
-            ) => void;
-          })
-        | undefined;
-      if (!gsi) {
-        setShowGoogleOAuthChooser(true);
-        return;
-      }
-      gsi.initialize({
-        client_id: publicGoogleClientId,
-        callback: (res) => {
-          if (res.credential) {
-            void handleGoogleSignInRequestRef.current({ idToken: res.credential });
-          }
-        },
-      });
-      if (typeof gsi.prompt === "function") {
-        gsi.prompt((notification) => {
-          if (
-            notification?.isNotDisplayed?.() ||
-            notification?.isSkippedMoment?.()
-          ) {
-            setShowGoogleOAuthChooser(true);
-          }
-        });
-      } else {
-        setShowGoogleOAuthChooser(true);
-      }
-    };
-
-    if (window.google?.accounts?.id) {
-      triggerPromptOrChooser();
-      return;
-    }
-
-    const scriptId = "sqp-google-gsi-client";
-    let script = document.getElementById(scriptId) as HTMLScriptElement | null;
-    if (!script) {
-      script = document.createElement("script");
-      script.id = scriptId;
-      script.src = "https://accounts.google.com/gsi/client";
-      script.async = true;
-      script.defer = true;
-      document.head.appendChild(script);
-    }
-    script.addEventListener("load", triggerPromptOrChooser, { once: true });
-    window.setTimeout(() => {
-      if (!window.google?.accounts?.id) {
-        setShowGoogleOAuthChooser(true);
-      }
-    }, 1500);
   };
 
   const handleLogoutConfirm = async () => {
@@ -1486,14 +1522,16 @@ export default function VisitorPortalApp() {
             {copy.home.exploreHeading}
           </h2>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-5 md:gap-6">
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-5 md:gap-6">
             {(
               [
                 "sqp-express",
                 "adventure-ropes",
                 "wall-climbing",
               ] as AttractionId[]
-            ).map((attrId) => {
+            )
+              .filter((attrId) => isAttractionVisible(attrId))
+              .map((attrId) => {
               const attr = getLocalizedAttraction(attrId, lang);
               const opStatus = rideStatuses[attrId];
               return (
@@ -1623,17 +1661,49 @@ export default function VisitorPortalApp() {
           </button>
         </div>
 
-        {/* Overlapping Fresh Lime (#A8C943) Rounded Top Banner */}
-        <div className="relative z-10 -mt-6 w-full bg-[#A8C943] rounded-t-[28px] pt-2.5 pb-7 flex items-center justify-center">
-          <div className="flex items-center gap-3 text-[#263B29] font-bold text-[15px]">
-            <span>
-              {attr.waitMinutes} {copy.detail.minWait}
-            </span>
-            <span className="h-4 w-[1.5px] bg-[#263B29]/60" />
-            <span>
-              {attr.inQueueCount} {copy.detail.inQueue}
-            </span>
-          </div>
+        {/* Overlapping Fresh Lime (#A8C943) Rounded Top Banner (Live Data & Live Wait Estimate) */}
+        <div className="relative z-10 -mt-6 w-full bg-[#A8C943] rounded-t-[28px] pt-2.5 pb-7 flex items-center justify-center px-4">
+          {(() => {
+            const summary = rideStatusSummaries[attr.id];
+            const opStatus = rideStatuses[attr.id];
+            const liveWait = summary?.estimatedWaitMinutes ?? 0;
+            const liveInQueue = summary?.waitingCount ?? 0;
+            if (opStatus === "TUTUP") {
+              return (
+                <div className="text-[#9B2C20] font-extrabold text-[14px]">
+                  {lang === "id"
+                    ? "Wahana Tutup — Antrean Tidak Tersedia"
+                    : "Attraction Closed — Queue Unavailable"}
+                </div>
+              );
+            }
+            if (opStatus === "JEDA") {
+              return (
+                <div className="flex items-center gap-3 text-[#263B29] font-bold text-[14px] flex-wrap justify-center">
+                  <span>
+                    {lang === "id"
+                      ? "Antrean Dijeda · Estimasi tertunda"
+                      : "Queue Paused · Estimate on hold"}
+                  </span>
+                  <span className="h-4 w-[1.5px] bg-[#263B29]/60" />
+                  <span>
+                    {liveInQueue} {copy.detail.inQueue}
+                  </span>
+                </div>
+              );
+            }
+            return (
+              <div className="flex items-center gap-3 text-[#263B29] font-bold text-[15px]">
+                <span>
+                  {liveWait} {copy.detail.minWait}
+                </span>
+                <span className="h-4 w-[1.5px] bg-[#263B29]/60" />
+                <span>
+                  {liveInQueue} {copy.detail.inQueue}
+                </span>
+              </div>
+            );
+          })()}
         </div>
 
         {/* Overlapping Clean White (#FFFFFF) Main Sheet */}
@@ -2009,6 +2079,11 @@ export default function VisitorPortalApp() {
         : tkt.queuePosition;
 
     const handleQueueBack = () => {
+      if (isUsed) {
+        setTicketsTab("my-history");
+        setActiveScreen("tickets");
+        return;
+      }
       if (
         tkt.attractionId === "adventure-ropes" &&
         isInQueue &&
@@ -2081,7 +2156,48 @@ export default function VisitorPortalApp() {
             </div>
           )}
 
+          {/* Missed Turn Notice (ticket remains unused; visitor must Join Queue again) */}
+          {!isInQueue && !isUsed && tkt.queueCallStatus === "MISSED" && (
+            <div
+              role="status"
+              className="mt-4 rounded-[18px] bg-[#FEF3C7] text-[#92400E] px-4 py-3 text-[12.5px] font-semibold shadow-sm"
+            >
+              {lang === "id"
+                ? "Giliran antrean Anda sebelumnya terlewat karena tidak hadir. Tiket Anda belum terpakai — silakan tekan Gabung Antrean lagi untuk masuk antrean baru."
+                : "Your previous queue turn was missed. Your ticket is still unused — please tap Join Queue below to enter the queue again."}
+            </div>
+          )}
+
           {/* Compact 3-Node Curved Queue Indicator (B2N08, B2N09, YOU) */}
+          {isInQueue && browserNotifPermission === "default" && (
+            <div className="mt-3 mb-1 flex justify-center">
+              <button
+                type="button"
+                onClick={async () => {
+                  const perm = await requestBrowserNotificationPermission();
+                  setBrowserNotifPermission(perm);
+                  triggerToast(
+                    perm === "granted"
+                      ? lang === "id"
+                        ? "Notifikasi giliran diaktifkan."
+                        : "Turn alerts enabled."
+                      : lang === "id"
+                        ? "Izin notifikasi tidak diaktifkan — alert tetap muncul di layar ini."
+                        : "Browser notifications declined — in-app alerts stay active here."
+                  );
+                }}
+                className="inline-flex items-center gap-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white text-[11.5px] font-bold px-3.5 py-1.5 backdrop-blur-xs transition-colors cursor-pointer"
+              >
+                <span>🔔</span>
+                <span>
+                  {lang === "id"
+                    ? "Aktifkan Notifikasi Giliran"
+                    : "Enable Turn Alerts"}
+                </span>
+              </button>
+            </div>
+          )}
+
           {isInQueue && (
             <div className="mt-4 mb-5 px-2 max-w-[340px] mx-auto">
               <div
@@ -2167,14 +2283,50 @@ export default function VisitorPortalApp() {
           {/* Perforated Green Ticket Card (Figma 62:15900 / 288:4254) */}
           <div className="w-full max-w-[366px] mx-auto mt-4">
             {isInQueue && (
-              <div className="bg-[#A8C943] rounded-t-[28px] pt-2.5 pb-6 text-center text-[#263B29] font-bold text-[13.5px] flex items-center justify-center gap-3 shadow-md">
-                <span>
-                  {attr.waitMinutes} {copy.detail.minWait}
-                </span>
-                <span className="h-3.5 w-[1.5px] bg-[#263B29]/60" />
-                <span>
-                  {attr.inQueueCount} {copy.detail.inQueue}
-                </span>
+              <div className="bg-[#A8C943] rounded-t-[28px] pt-2.5 pb-6 text-center text-[#263B29] font-bold text-[13.5px] flex items-center justify-center gap-3 shadow-md px-3">
+                {(() => {
+                  const summary = rideStatusSummaries[tkt.attractionId];
+                  const liveInQueue = summary?.waitingCount ?? 0;
+                  const liveTicketWait =
+                    tkt.queueCallStatus === "CALLED"
+                      ? 0
+                      : tkt.estimatedWaitMinutes ??
+                        summary?.estimatedWaitMinutes ??
+                        0;
+                  if (opStatus === "TUTUP") {
+                    return (
+                      <span>
+                        {lang === "id"
+                          ? "Wahana Ditutup Oleh Petugas"
+                          : "Ride Closed by Operator"}
+                      </span>
+                    );
+                  }
+                  if (opStatus === "JEDA") {
+                    return (
+                      <span>
+                        {lang === "id"
+                          ? `Antrean Dijeda (${liveInQueue} menunggu)`
+                          : `Queue Paused (${liveInQueue} waiting)`}
+                      </span>
+                    );
+                  }
+                  return (
+                    <>
+                      <span>
+                        {tkt.queueCallStatus === "CALLED"
+                          ? lang === "id"
+                            ? "Giliran Dipanggil!"
+                            : "Called Now!"
+                          : `${liveTicketWait} ${copy.detail.minWait}`}
+                      </span>
+                      <span className="h-3.5 w-[1.5px] bg-[#263B29]/60" />
+                      <span>
+                        {liveInQueue} {copy.detail.inQueue}
+                      </span>
+                    </>
+                  );
+                })()}
               </div>
             )}
 
@@ -2184,7 +2336,106 @@ export default function VisitorPortalApp() {
               } drop-shadow-[0_14px_24px_rgba(0,0,0,0.28)]`}
             >
               <div className="bg-[#4D8B45]/95 backdrop-blur-sm text-white rounded-t-[28px] px-7 pt-6 pb-4">
-                {!isInQueue ? (
+                {isUsed ? (
+                  <div>
+                    <div className="text-center pt-1">
+                      <p className="font-semibold text-[18px] text-white/90">
+                        {lang === "id" ? "Nomor Antrean" : "Queue Number"}
+                      </p>
+                      <p className="font-extrabold text-[42px] text-[#F2C94C] leading-tight mt-0.5">
+                        {tkt.calledTicketNumber || displayPosition}
+                      </p>
+                      <p className="font-bold text-[16px] text-white mt-1">
+                        {tkt.attractionName}
+                      </p>
+                    </div>
+
+                    <div className="mt-4 rounded-2xl bg-black/15 px-4 py-3 text-[12.5px] space-y-1.5 text-white/95">
+                      <div className="flex justify-between gap-2">
+                        <span className="text-white/75">
+                          {lang === "id" ? "Pemegang" : "Holder"}
+                        </span>
+                        <span className="font-bold">{tkt.holderName}</span>
+                      </div>
+                      <div className="flex justify-between gap-2">
+                        <span className="text-white/75">
+                          {lang === "id" ? "Peserta" : "Members"}
+                        </span>
+                        <span className="font-bold">{tkt.membersLabel}</span>
+                      </div>
+                      {tkt.bundlingName && (
+                        <div className="flex justify-between gap-2">
+                          <span className="text-white/75">Bundling</span>
+                          <span className="font-bold text-[#F2C94C]">
+                            {tkt.bundlingName}
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex justify-between gap-2">
+                        <span className="text-white/75">
+                          {lang === "id" ? "Masuk Antrean" : "Joined Queue"}
+                        </span>
+                        <span className="font-semibold">{tkt.joinedQueueAt}</span>
+                      </div>
+                      {tkt.calledAt && (
+                        <div className="flex justify-between gap-2">
+                          <span className="text-white/75">
+                            {lang === "id" ? "Dipanggil" : "Called"}
+                          </span>
+                          <span className="font-semibold">
+                            {new Date(tkt.calledAt).toLocaleTimeString(
+                              "id-ID",
+                              {
+                                timeZone: "Asia/Jakarta",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              }
+                            )}{" "}
+                            WIB
+                          </span>
+                        </div>
+                      )}
+                      <div className="flex justify-between gap-2">
+                        <span className="text-white/75">Redeemed</span>
+                        <span className="font-bold text-[#F2C94C]">
+                          {tkt.usedAt
+                            ? new Date(tkt.usedAt).toLocaleString("id-ID", {
+                                timeZone: "Asia/Jakarta",
+                                day: "2-digit",
+                                month: "short",
+                                year: "numeric",
+                                hour: "2-digit",
+                                minute: "2-digit",
+                              }) + " WIB"
+                            : tkt.usedDateText || copy.tickets.todayLabel}
+                        </span>
+                      </div>
+                      {tkt.completedSubActivities &&
+                        tkt.completedSubActivities.length > 0 && (
+                          <div className="pt-1 border-t border-white/15">
+                            <p className="text-white/75 text-[11px] mb-1">
+                              {lang === "id"
+                                ? "Aktivitas Selesai:"
+                                : "Completed Courses:"}
+                            </p>
+                            <div className="flex flex-wrap gap-1">
+                              {tkt.completedSubActivities.map((sub) => (
+                                <span
+                                  key={sub}
+                                  className="rounded-full bg-white/20 px-2 py-0.5 text-[11px] font-bold"
+                                >
+                                  ✓{" "}
+                                  {copy.ropesHub.activities.find(
+                                    (a) => a.id === sub
+                                  )?.name ?? sub}
+                                </span>
+                              ))}
+                            </div>
+                          </div>
+                        )}
+                    </div>
+                  </div>
+                ) : !isInQueue ? (
                   <div>
                     <div className="h-[46px] flex items-center justify-start mb-3">
                       <img
@@ -2241,8 +2492,25 @@ export default function VisitorPortalApp() {
                       <p className="font-semibold text-[15px] text-white">
                         {copy.queue.estimatedBoarding}
                       </p>
-                      <p className="font-extrabold text-[28px] text-[#F2C94C] leading-tight mt-0.5">
-                        {tkt.estimatedBoardingTime}
+                      <p className="font-extrabold text-[26px] text-[#F2C94C] leading-tight mt-0.5">
+                        {opStatus === "JEDA"
+                          ? lang === "id"
+                            ? "Dijeda"
+                            : "Paused"
+                          : opStatus === "TUTUP"
+                            ? lang === "id"
+                              ? "Tutup"
+                              : "Closed"
+                            : tkt.queueCallStatus === "CALLED"
+                              ? lang === "id"
+                                ? "Sekarang (Dipanggil)"
+                                : "Now (Called)"
+                              : `~${
+                                  tkt.estimatedWaitMinutes ??
+                                  rideStatusSummaries[tkt.attractionId]
+                                    ?.estimatedWaitMinutes ??
+                                  0
+                                } ${lang === "id" ? "menit" : "min"}`}
                       </p>
                       <p className="text-[12.5px] text-white/85 mt-1">
                         {copy.queue.arriveEarly}
@@ -2251,9 +2519,7 @@ export default function VisitorPortalApp() {
 
                     <div className="mt-5 text-left">
                       <p className="font-bold text-[20px] text-white leading-tight">
-                        {authMode === "guest"
-                          ? copy.profile.guestName
-                          : tkt.holderName}
+                        {tkt.holderName || holderDisplayName}
                       </p>
                       <div className="mt-1.5 flex items-center justify-between gap-2 italic text-[13.5px] text-white/95">
                         <span>{tkt.membersLabel}</span>
@@ -2459,9 +2725,11 @@ export default function VisitorPortalApp() {
               </div>
             ) : (
               historyTickets.map((hTkt) => (
-                <div
+                <button
                   key={hTkt.id}
-                  className="relative bg-white border-2 border-[#E8EFD9] rounded-[28px] px-6 py-5 flex items-start justify-between gap-3 shadow-[0_4px_14px_rgba(38,59,41,0.05)]"
+                  type="button"
+                  onClick={() => openTicketQueueView(hTkt.id)}
+                  className="w-full text-left relative bg-white hover:bg-[#FAFDF7] border-2 border-[#E8EFD9] rounded-[28px] px-6 py-5 flex items-start justify-between gap-3 shadow-[0_4px_14px_rgba(38,59,41,0.05)] transition-colors cursor-pointer"
                 >
                   <div className="flex-1 min-w-0">
                     <h2 className="font-extrabold text-[19px] text-[#263B29] leading-tight truncate">
@@ -2480,25 +2748,42 @@ export default function VisitorPortalApp() {
                       </span>
                     </div>
 
-                    <div className="mt-1.5 flex items-center gap-1.5 text-[13px] text-[#6B665C]">
-                      <img
-                        src="/assets/visitor/icon-calendar-days.svg"
-                        alt=""
-                        className="w-[15px] h-[16px] shrink-0"
-                      />
-                      <span>{hTkt.usedDateText || "25 Oct 2026"}</span>
+                    <div className="mt-1.5 flex items-center gap-2 flex-wrap text-[13px] text-[#6B665C]">
+                      <span className="inline-flex items-center gap-1.5">
+                        <img
+                          src="/assets/visitor/icon-calendar-days.svg"
+                          alt=""
+                          className="w-[15px] h-[16px] shrink-0"
+                        />
+                        <span>{hTkt.usedDateText || copy.tickets.todayLabel}</span>
+                      </span>
+                      {hTkt.calledTicketNumber || hTkt.queuePosition ? (
+                        <span className="rounded-full bg-[#F4F6F0] px-2.5 py-0.5 text-[11px] font-bold text-[#263B29]">
+                          #{hTkt.calledTicketNumber || hTkt.queuePosition}
+                        </span>
+                      ) : null}
+                      {hTkt.bundlingName && (
+                        <span className="rounded-full bg-[#FEF3C7] px-2.5 py-0.5 text-[11px] font-bold text-[#92400E]">
+                          {hTkt.bundlingName}
+                        </span>
+                      )}
                     </div>
                   </div>
 
-                  <span className="bg-[#E8EFD9] text-[#4D8B45] font-semibold text-[12.5px] px-3.5 py-1.5 rounded-full inline-flex items-center gap-1 shrink-0">
-                    <img
-                      src="/assets/visitor/icon-check.svg"
-                      alt=""
-                      className="w-3.5 h-3.5"
-                    />
-                    <span>{copy.tickets.usedBadge}</span>
-                  </span>
-                </div>
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                    <span className="bg-[#E8EFD9] text-[#4D8B45] font-semibold text-[12.5px] px-3.5 py-1.5 rounded-full inline-flex items-center gap-1">
+                      <img
+                        src="/assets/visitor/icon-check.svg"
+                        alt=""
+                        className="w-3.5 h-3.5"
+                      />
+                      <span>{copy.tickets.usedBadge}</span>
+                    </span>
+                    <span className="text-[11px] font-bold text-[#4D8B45]">
+                      {copy.tickets.viewTicket} →
+                    </span>
+                  </div>
+                </button>
               ))
             )}
           </div>
@@ -2571,21 +2856,15 @@ export default function VisitorPortalApp() {
 
               <div className="text-center mt-2">
                 <h2 className="font-extrabold text-[24px] text-[#111111]">
-                  {authMode === "guest"
-                    ? copy.profile.guestName
-                    : userProfile.username}
+                  {holderDisplayName}
                 </h2>
                 <p className="text-[13px] text-[#6B665C] mt-0.5">
-                  {authMode === "guest"
-                    ? copy.profile.guestSubtitle
-                    : userProfile.email}
+                  {copy.profile.guestSubtitle}
                 </p>
 
                 <div className="mt-3">
                   <span className="inline-block bg-[#EDF6E9] text-[#263B29] font-semibold text-[12px] px-8 py-1.5 rounded-full">
-                    {authMode === "guest"
-                      ? copy.profile.guestPill
-                      : copy.profile.accountPill}
+                    {copy.profile.guestPill}
                   </span>
                 </div>
               </div>
@@ -2596,83 +2875,39 @@ export default function VisitorPortalApp() {
         <div className={isProfileMain ? "px-5 mt-6" : "px-5 pt-6"}>
           {isProfileMain && (
             <div className="space-y-3.5">
-              {/* Menu 1: Account Data OR 1-Tap Sign in with Google Upgrade */}
-              {authMode === "google" ? (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditProfileDraft(userProfile);
-                    setEditFieldErrors({});
-                    setProfileSubView("account-data");
-                  }}
-                  className="w-full bg-white hover:bg-[#F5FAF2] border border-[#D8E7D2] rounded-[22px] p-4 flex items-center justify-between transition-colors cursor-pointer text-left shadow-2xs"
-                >
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-[44px] h-[44px] rounded-[14px] bg-[#EDF6E9] flex items-center justify-center shrink-0">
-                      <img
-                        src="/assets/visitor/icon-account-data.svg"
-                        alt=""
-                        className="w-[21px] h-[21px]"
-                      />
-                    </div>
-                    <div>
-                      <p className="font-bold text-[15px] text-[#263B29]">
-                        {copy.profile.accountDataTitle}
-                      </p>
-                      <p className="text-[12px] text-[#6B665C]">
-                        {copy.profile.accountDataSub}
-                      </p>
-                    </div>
+              {/* Menu 1: Temporary Guest Account Data */}
+              <button
+                type="button"
+                onClick={() => {
+                  setEditProfileDraft(userProfile);
+                  setEditFieldErrors({});
+                  setProfileSubView("account-data");
+                }}
+                className="w-full bg-white hover:bg-[#F5FAF2] border border-[#D8E7D2] rounded-[22px] p-4 flex items-center justify-between transition-colors cursor-pointer text-left shadow-2xs"
+              >
+                <div className="flex items-center gap-3.5">
+                  <div className="w-[44px] h-[44px] rounded-[14px] bg-[#EDF6E9] flex items-center justify-center shrink-0">
+                    <img
+                      src="/assets/visitor/icon-account-data.svg"
+                      alt=""
+                      className="w-[21px] h-[21px]"
+                    />
                   </div>
-                  <img
-                    src="/assets/visitor/icon-chevron-green.svg"
-                    alt=""
-                    className="w-[18px] h-[18px]"
-                  />
-                </button>
-              ) : (
-                <button
-                  type="button"
-                  onClick={handleProfileGoogleUpgrade}
-                  className="w-full bg-white hover:bg-[#F5FAF2] border border-[#D8E7D2] rounded-[22px] p-4 flex items-center justify-between transition-colors cursor-pointer text-left shadow-2xs"
-                >
-                  <div className="flex items-center gap-3.5">
-                    <div className="w-[44px] h-[44px] rounded-[14px] bg-[#EDF6E9] flex items-center justify-center shrink-0">
-                      <svg className="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
-                        <path
-                          fill="#4285F4"
-                          d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
-                        />
-                        <path
-                          fill="#34A853"
-                          d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
-                        />
-                        <path
-                          fill="#FBBC05"
-                          d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.13-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
-                        />
-                        <path
-                          fill="#EA4335"
-                          d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
-                        />
-                      </svg>
-                    </div>
-                    <div>
-                      <p className="font-bold text-[15px] text-[#263B29]">
-                        {copy.profile.googleUpgradeTitle}
-                      </p>
-                      <p className="text-[12px] text-[#6B665C]">
-                        {copy.profile.googleUpgradeSub}
-                      </p>
-                    </div>
+                  <div>
+                    <p className="font-bold text-[15px] text-[#263B29]">
+                      {copy.profile.accountDataTitle}
+                    </p>
+                    <p className="text-[12px] text-[#6B665C]">
+                      {copy.profile.accountDataSub}
+                    </p>
                   </div>
-                  <img
-                    src="/assets/visitor/icon-chevron-green.svg"
-                    alt=""
-                    className="w-[18px] h-[18px]"
-                  />
-                </button>
-              )}
+                </div>
+                <img
+                  src="/assets/visitor/icon-chevron-green.svg"
+                  alt=""
+                  className="w-[18px] h-[18px]"
+                />
+              </button>
 
               {/* Menu 2: Ticket History (Figma 633:7703 akar-icons:history) */}
               <button
@@ -3588,6 +3823,48 @@ export default function VisitorPortalApp() {
         )}
       </div>
 
+      {/* Persistent Called Banner */}
+      {(() => {
+        const activeCalledTicket =
+          activeScreen !== "login"
+            ? tickets.find(
+                (t) =>
+                  t.queueStatus === "in_queue" &&
+                  t.queueCallStatus === "CALLED"
+              ) ?? null
+            : null;
+        if (!activeCalledTicket) return null;
+        const ticketCode =
+          activeCalledTicket.calledTicketNumber ||
+          activeCalledTicket.queuePosition;
+        return (
+          <div
+            role="alert"
+            className="w-full bg-[#F2C94C] text-[#183F2A] border-b border-[#D9B13B] px-4 py-2.5 shadow-sm"
+          >
+            <div className="max-w-5xl mx-auto flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-[#183F2A] text-[#F2C94C] text-xs animate-pulse">
+                  🔔
+                </span>
+                <p className="text-[12.5px] sm:text-[13px] font-extrabold truncate">
+                  {lang === "id"
+                    ? `Giliran Anda Dipanggil! ${activeCalledTicket.attractionName} (${ticketCode}) — silakan menuju pintu masuk.`
+                    : `It's Your Turn! ${activeCalledTicket.attractionName} (${ticketCode}) — head to the entrance.`}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => openTicketQueueView(activeCalledTicket.id)}
+                className="shrink-0 rounded-full bg-[#183F2A] hover:bg-[#263B29] text-white text-[11.5px] font-extrabold px-3.5 py-1.5 cursor-pointer transition-colors"
+              >
+                {lang === "id" ? "Lihat Tiket" : "View Ticket"}
+              </button>
+            </div>
+          </div>
+        );
+      })()}
+
       {/* Main Content */}
       <main className="flex-1 w-full">
         {!sessionChecked ? (
@@ -3606,12 +3883,7 @@ export default function VisitorPortalApp() {
             copy={copy}
             lang={lang}
             onLangChange={handleLanguageChange}
-            googleOAuthEnabled={googleOAuthEnabled}
             isLoading={isAuthLoading}
-            onOpenGoogleChooser={() => setShowGoogleOAuthChooser(true)}
-            onGoogleIdToken={(idToken) => {
-              void handleGoogleSignInRequest({ idToken });
-            }}
             onContinueAsGuest={() => {
               void handleContinueAsGuest();
             }}
@@ -3645,7 +3917,12 @@ export default function VisitorPortalApp() {
         ) : activeScreen === "ropes-queues" && currentTicket ? (
           <AdventureRopesQueuesHub
             copy={copy}
+            completedSubActivities={currentTicket.completedSubActivities ?? []}
             isRaining={adventureRopesRainSuspended}
+            isFinishingEarly={isFinishingRopesEarly}
+            onFinishEarly={() => {
+              void handleFinishRopesEarly();
+            }}
             onBack={() => setActiveScreen("tickets")}
             onSelectSubActivity={(activity) => {
               setSelectedRopesSubActivity(activity);
@@ -3806,122 +4083,71 @@ export default function VisitorPortalApp() {
         </div>
       </ModalDialog>
 
-      {/* 4. Google Account Chooser Fallback Modal (when GOOGLE_CLIENT_ID is unconfigured) */}
+      {/* 4. Initial Permissions Prompt Modal (Notifications + Camera for immediate readiness) */}
       <ModalDialog
-        open={showGoogleOAuthChooser}
-        onClose={() => setShowGoogleOAuthChooser(false)}
-        ariaLabelledBy="google-oauth-chooser-title"
-        className="bg-white w-full max-w-[380px] rounded-[28px] p-6 shadow-2xl text-[#263B29]"
+        open={showPermissionsModal}
+        onClose={() => setShowPermissionsModal(false)}
+        ariaLabelledBy="visitor-permissions-title"
+        className="bg-white w-full max-w-[360px] rounded-[34px] p-7 text-center shadow-2xl border-2 border-[#E8EFD9]"
       >
-        <div className="flex items-center justify-between pb-3 border-b border-gray-200">
-          <div className="flex items-center gap-2">
-            <svg className="w-5 h-5" viewBox="0 0 24 24" aria-hidden="true">
-              <path
-                fill="#4285F4"
-                d="M23.49 12.27c0-.79-.07-1.54-.19-2.27H12v4.51h6.47c-.29 1.48-1.14 2.73-2.4 3.58v3h3.86c2.26-2.09 3.56-5.17 3.56-8.82z"
-              />
-              <path
-                fill="#34A853"
-                d="M12 24c3.24 0 5.95-1.08 7.93-2.91l-3.86-3c-1.08.72-2.45 1.16-4.07 1.16-3.13 0-5.78-2.11-6.73-4.96H1.29v3.09C3.26 21.3 7.31 24 12 24z"
-              />
-              <path
-                fill="#FBBC05"
-                d="M5.27 14.29c-.25-.72-.38-1.49-.38-2.29s.13-1.57.38-2.29V6.62H1.29C.47 8.24 0 10.06 0 12s.47 3.76 1.29 5.38l3.98-3.09z"
-              />
-              <path
-                fill="#EA4335"
-                d="M12 4.75c1.77 0 3.35.61 4.6 1.8l3.42-3.42C17.95 1.19 15.24 0 12 0 7.31 0 3.26 2.7 1.29 6.62l3.98 3.09c.95-2.85 3.6-4.96 6.73-4.96z"
-              />
-            </svg>
-            <span className="text-[13px] font-semibold text-gray-600">
-              {copy.googleChooser.previewTag}
-            </span>
-          </div>
+        <div className="mx-auto w-[56px] h-[56px] rounded-full bg-[#EDF6E9] flex items-center justify-center mb-3 text-[26px]">
+          🔔
+        </div>
+        <h1
+          id="visitor-permissions-title"
+          className="font-extrabold text-[21px] leading-tight text-[#183F2A]"
+        >
+          {lang === "id"
+            ? "Aktifkan Notifikasi & Kamera"
+            : "Enable Notifications & Camera"}
+        </h1>
+        <p className="mt-2.5 text-[13.5px] text-[#566B59] leading-relaxed">
+          {lang === "id"
+            ? "Izinkan notifikasi agar Anda langsung tahu saat giliran antrean dipanggil, dan izinkan kamera untuk memindai QR tiket wahana."
+            : "Allow notifications so you won't miss when your turn is called, and allow camera access to scan attraction QR codes."}
+        </p>
+        <div className="mt-5 flex flex-col gap-2.5">
           <button
             type="button"
-            aria-label={copy.googleChooser.closeAria}
-            onClick={() => setShowGoogleOAuthChooser(false)}
-            className="text-gray-400 hover:text-gray-700 font-bold text-[16px] cursor-pointer"
+            autoFocus
+            onClick={async () => {
+              unlockCallChimeAudio();
+              const notifPerm = await requestBrowserNotificationPermission();
+              setBrowserNotifPermission(notifPerm);
+              if (
+                typeof navigator !== "undefined" &&
+                navigator.mediaDevices?.getUserMedia
+              ) {
+                try {
+                  const stream = await navigator.mediaDevices.getUserMedia({
+                    video: { facingMode: "environment" },
+                  });
+                  stream.getTracks().forEach((track) => track.stop());
+                } catch {
+                  // Ignore if camera is unavailable or declined
+                }
+              }
+              setShowPermissionsModal(false);
+              triggerToast(
+                lang === "id"
+                  ? "Siap! Pengingat giliran aktif untuk sesi Anda."
+                  : "All set! Turn alerts are active for your session."
+              );
+            }}
+            className="w-full min-h-[48px] bg-[#4D8B45] hover:bg-[#3d7236] text-white font-extrabold text-[15px] rounded-full cursor-pointer"
           >
-            ✕
+            {lang === "id" ? "Izinkan Sekarang" : "Allow Now"}
           </button>
-        </div>
-
-        <div className="mt-4">
-          <h1
-            id="google-oauth-chooser-title"
-            className="font-bold text-[18px] text-gray-900"
+          <button
+            type="button"
+            onClick={() => {
+              unlockCallChimeAudio();
+              setShowPermissionsModal(false);
+            }}
+            className="w-full min-h-[40px] bg-[#F4F6F0] hover:bg-[#E8EFD9] text-[#5E635B] font-bold text-[13px] rounded-full cursor-pointer"
           >
-            {copy.googleChooser.title}
-          </h1>
-          <p className="text-[12.5px] text-gray-500 mt-0.5">
-            {copy.googleChooser.subtitlePrefix}{" "}
-            <span className="font-semibold text-[#4D8B45]">
-              {copy.googleChooser.subtitlePark}
-            </span>
-          </p>
-
-          <div className="mt-4 space-y-2 max-h-60 overflow-y-auto">
-            {useLiveGsi && (
-              <div
-                ref={chooserGsiRef}
-                className={chooserGsiReady ? "flex justify-center pb-2" : "hidden"}
-              />
-            )}
-            {(dbAccounts.filter((a) => !a.isGuest).length > 0
-              ? dbAccounts.filter((a) => !a.isGuest)
-              : [
-                  {
-                    id: "acc-kevcak",
-                    username: "Kevcak",
-                    fullName: "Kevin Cakrun",
-                    email: "kevinCakrun@gmail.com",
-                  },
-                  {
-                    id: "acc-james",
-                    username: "JamesW",
-                    fullName: "James Wijaya",
-                    email: "james.wijaya@gmail.com",
-                  },
-                ]
-            ).map((acct) => (
-              <button
-                key={acct.id}
-                type="button"
-                disabled={isAuthLoading}
-                onClick={() => {
-                  void handleGoogleSignInRequest({ accountId: acct.id });
-                }}
-                className="w-full p-3 rounded-2xl border border-gray-200 hover:bg-[#EDF6E9]/50 flex items-center gap-3 text-left transition-colors cursor-pointer"
-              >
-                <img
-                  src="/assets/visitor/profile-avatar.png"
-                  alt=""
-                  className="w-10 h-10 rounded-full object-cover"
-                />
-                <div className="min-w-0 flex-1">
-                  <p className="font-bold text-[14px] text-gray-900 truncate">
-                    {acct.fullName}
-                  </p>
-                  <p className="text-[12px] text-gray-500 truncate">
-                    {acct.email}
-                  </p>
-                </div>
-              </button>
-            ))}
-          </div>
-
-          <div className="mt-4 pt-3 border-t border-gray-100 flex items-center justify-between">
-            <button
-              type="button"
-              onClick={() => {
-                void handleContinueAsGuest();
-              }}
-              className="text-[12.5px] font-bold text-[#4D8B45] hover:underline cursor-pointer"
-            >
-              {copy.googleChooser.continueGuest}
-            </button>
-          </div>
+            {lang === "id" ? "Nanti Saja" : "Skip for Now"}
+          </button>
         </div>
       </ModalDialog>
 
@@ -4524,6 +4750,63 @@ export default function VisitorPortalApp() {
         >
           {copy.profile.done}
         </button>
+      </ModalDialog>
+
+      {/* 9. Visitor Called Alert Modal */}
+      <ModalDialog
+        open={Boolean(calledAlertTicket)}
+        onClose={() => setCalledAlertTicket(null)}
+        ariaLabelledBy="visitor-called-alert-title"
+        className="bg-white w-full max-w-[356px] rounded-[34px] p-7 text-center shadow-2xl border-4 border-[#F2C94C]"
+      >
+        {calledAlertTicket && (
+          <>
+            <div className="mx-auto w-[60px] h-[60px] rounded-full bg-[#FFF3CD] flex items-center justify-center mb-3 text-[28px]">
+              🔔
+            </div>
+            <h1
+              id="visitor-called-alert-title"
+              className="font-extrabold text-[22px] leading-tight text-[#183F2A]"
+            >
+              {lang === "id"
+                ? "Giliran Anda Dipanggil!"
+                : "It's Your Turn!"}
+            </h1>
+            <p className="mt-2 text-[13.5px] font-semibold text-[#566B59]">
+              {calledAlertTicket.attractionName}
+            </p>
+            <div className="mt-3 inline-block rounded-2xl bg-[#E8EFD9] px-4 py-2 font-mono text-[15px] font-extrabold text-[#183F2A]">
+              {calledAlertTicket.calledTicketNumber ||
+                calledAlertTicket.queuePosition}
+            </div>
+            <p className="mt-3 text-[13.5px] text-[#4E5A4F] leading-relaxed">
+              {lang === "id"
+                ? "Petugas telah memanggil nomor antrean Anda. Silakan segera menuju pintu masuk wahana."
+                : "Ride staff have called your queue number. Please head to the attraction entrance now."}
+            </p>
+            <div className="mt-5 flex flex-col gap-2.5">
+              <button
+                type="button"
+                autoFocus
+                onClick={() => {
+                  const id = calledAlertTicket.id;
+                  setCalledAlertTicket(null);
+                  openTicketQueueView(id);
+                }}
+                className="w-full min-h-[48px] bg-[#4D8B45] hover:bg-[#3d7236] text-white font-extrabold text-[15px] rounded-full cursor-pointer"
+              >
+                {lang === "id" ? "Lihat Tiket Saya" : "Show My Ticket"}
+              </button>
+              <button
+                type="button"
+                onClick={() => setCalledAlertTicket(null)}
+                className="w-full min-h-[42px] bg-[#F4F6F0] hover:bg-[#E8EFD9] text-[#263B29] font-bold text-[13.5px] rounded-full cursor-pointer"
+              >
+                {lang === "id" ? "Tutup" : "Dismiss"}
+              </button>
+            </div>
+          </>
+        )}
       </ModalDialog>
     </div>
   );

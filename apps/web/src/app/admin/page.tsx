@@ -2,13 +2,15 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
+import { useLivePolling } from "../../components/admin/useLivePolling";
 import {
   AdminDashboardResponse,
   AdminHourlyTrendPoint,
   adminFetch,
   formatTimeWib,
 } from "../../lib/adminApi";
+import { isAttractionVisible } from "../../lib/featureFlags";
 
 const DUMMY_HOURLY_TREND: AdminHourlyTrendPoint[] = [
   { hour: "09.00", sqpExpress: 18, adventureRopes: 14, wallClimbing: 8, total: 40 },
@@ -49,6 +51,7 @@ export default function AdminDashboard() {
   const [error, setError] = useState("");
   const [togglingPolicy, setTogglingPolicy] = useState(false);
   const [togglingWeather, setTogglingWeather] = useState(false);
+  const [togglingVisitMode, setTogglingVisitMode] = useState(false);
   const [trendMode, setTrendMode] = useState<"auto" | "live" | "dummy">("auto");
   const [hoveredHour, setHoveredHour] = useState<AdminHourlyTrendPoint | null>(null);
 
@@ -100,27 +103,43 @@ export default function AdminDashboard() {
     );
   };
 
-  useEffect(() => {
-    const t = window.setTimeout(() => {
-      void loadDashboard();
-    }, 0);
-    const interval = window.setInterval(() => {
-      void loadDashboard();
-    }, 5000);
-    return () => {
-      window.clearTimeout(t);
-      window.clearInterval(interval);
-    };
-  }, [loadDashboard]);
+  const changeGlobalVisitMode = async (
+    globalMode: "PER_RIDE" | "PEAK" | "OFF_PEAK"
+  ) => {
+    setTogglingVisitMode(true);
+    const res = await adminFetch<{
+      visitModePolicy: NonNullable<AdminDashboardResponse["visitModePolicy"]>;
+    }>("/api/admin/settings/visit-mode", {
+      method: "PATCH",
+      body: JSON.stringify({ globalMode }),
+    });
+    setTogglingVisitMode(false);
+    if (!res.ok || !res.data) {
+      setError(res.error || "Gagal mengubah mode kunjungan global.");
+      return;
+    }
+    setError("");
+    setData((prev) =>
+      prev ? { ...prev, visitModePolicy: res.data!.visitModePolicy } : prev
+    );
+    void loadDashboard();
+  };
+
+  useLivePolling(loadDashboard, 2500);
 
   const useDummyTrend =
     trendMode === "dummy" || (trendMode === "auto" && !data?.hasLiveTrendData);
   const trendData = useDummyTrend
     ? DUMMY_HOURLY_TREND
     : data?.hourlyTrend ?? DUMMY_HOURLY_TREND;
+  const showWallClimbingTrend = isAttractionVisible("wall-climbing");
   const maxTrendVal = Math.max(
     10,
-    ...trendData.flatMap((d) => [d.sqpExpress, d.adventureRopes, d.wallClimbing])
+    ...trendData.flatMap((d) =>
+      showWallClimbingTrend
+        ? [d.sqpExpress, d.adventureRopes, d.wallClimbing]
+        : [d.sqpExpress, d.adventureRopes]
+    )
   );
 
   const kpiCards = data
@@ -364,14 +383,16 @@ export default function AdminDashboard() {
                 strokeLinejoin="round"
                 points={buildPolylinePoints(trendData, "adventureRopes", maxTrendVal, 600, 200)}
               />
-              <polyline
-                fill="none"
-                stroke="#0D8078"
-                strokeWidth="3"
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                points={buildPolylinePoints(trendData, "wallClimbing", maxTrendVal, 600, 200)}
-              />
+              {showWallClimbingTrend && (
+                <polyline
+                  fill="none"
+                  stroke="#0D8078"
+                  strokeWidth="3"
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  points={buildPolylinePoints(trendData, "wallClimbing", maxTrendVal, 600, 200)}
+                />
+              )}
 
               {trendData.map((pt, idx) => {
                 const x = 36 + (trendData.length > 1 ? (idx / (trendData.length - 1)) * 528 : 0);
@@ -399,13 +420,16 @@ export default function AdminDashboard() {
                 <span className="inline-flex items-center gap-1.5">
                   <span className="h-2.5 w-2.5 rounded-full bg-[#F28C28]" /> Adventure Ropes
                 </span>
-                <span className="inline-flex items-center gap-1.5">
-                  <span className="h-2.5 w-2.5 rounded-full bg-[#0D8078]" /> Wall Climbing
-                </span>
+                {showWallClimbingTrend && (
+                  <span className="inline-flex items-center gap-1.5">
+                    <span className="h-2.5 w-2.5 rounded-full bg-[#0D8078]" /> Wall Climbing
+                  </span>
+                )}
               </div>
               {hoveredHour && (
                 <span className="rounded-lg bg-[#F4F6F9] px-2.5 py-1 font-bold text-[#111B31]">
-                  {hoveredHour.hour}: SQP {hoveredHour.sqpExpress} · Rope {hoveredHour.adventureRopes} · Climb {hoveredHour.wallClimbing}
+                  {hoveredHour.hour}: SQP {hoveredHour.sqpExpress} · Rope {hoveredHour.adventureRopes}
+                  {showWallClimbingTrend ? ` · Climb ${hoveredHour.wallClimbing}` : ""}
                 </span>
               )}
             </div>
@@ -540,6 +564,63 @@ export default function AdminDashboard() {
                 ? "Cuaca Cerah (Buka Kembali)"
                 : "Aktifkan Mode Hujan"}
           </button>
+        </section>
+      )}
+
+      {data?.visitModePolicy && (
+        <section className="flex flex-wrap items-center justify-between gap-4 rounded-[14px] border border-[#E1E8F0] bg-white p-5 shadow-xs">
+          <div>
+            <div className="flex items-center gap-2">
+              <h3 className="text-base font-extrabold text-[#111B31]">
+                Mode Kunjungan Global (Super Admin Only)
+              </h3>
+              <span
+                className={`rounded-full px-2.5 py-0.5 text-[11px] font-bold ${
+                  data.visitModePolicy.globalMode === "PEAK"
+                    ? "bg-amber-50 text-amber-800"
+                    : data.visitModePolicy.globalMode === "OFF_PEAK"
+                      ? "bg-green-50 text-green-700"
+                      : "bg-[#F4F6F9] text-[#5B6B82]"
+                }`}
+              >
+                {data.visitModePolicy.globalMode === "PEAK"
+                  ? `Peak Global (${data.visitModePolicy.defaultPeakCapacity} org / ${data.visitModePolicy.defaultPeakDurationMin} mnt)`
+                  : data.visitModePolicy.globalMode === "OFF_PEAK"
+                    ? "Off-Peak Global"
+                    : "Per Wahana"}
+              </span>
+            </div>
+            <p className="mt-1 text-xs text-[#5B6B82]">
+              Kontrol eksklusif Super Admin: pilih &ldquo;Per Wahana&rdquo; untuk mengatur tiap wahana, atau paksa seluruh wahana ke mode Peak / Off-Peak.
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {(
+              [
+                { id: "PER_RIDE", label: "Per Wahana" },
+                { id: "OFF_PEAK", label: "Off-Peak (Semua)" },
+                { id: "PEAK", label: "Peak (Semua)" },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                disabled={
+                  togglingVisitMode || data.visitModePolicy?.globalMode === opt.id
+                }
+                onClick={() => void changeGlobalVisitMode(opt.id)}
+                className={`cursor-pointer rounded-xl border px-3.5 py-2 text-xs font-bold transition disabled:opacity-55 ${
+                  data.visitModePolicy?.globalMode === opt.id
+                    ? opt.id === "PEAK"
+                      ? "border-[#E07A3F] bg-[#E07A3F] text-white"
+                      : "border-[#4D8B45] bg-[#4D8B45] text-white"
+                    : "border-[#DCE4D8] bg-white text-[#263B29] hover:bg-[#F5F7F2]"
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
         </section>
       )}
     </div>

@@ -15,7 +15,10 @@ interface WorkerMonitoringViewProps {
   config: WorkerConfigPayload;
   snapshot: WorkerQueueSnapshotPayload;
   onChangeStatus: (nextStatus: RideOperationalStatus) => Promise<void>;
-  onSimulateAdvance: (outcome: "COMPLETED" | "MISSED") => Promise<void>;
+  onQueueAction: (
+    action: "CALL" | "MISSED" | "COMPLETE",
+    entryId?: string
+  ) => Promise<void>;
   onSimulateGenerateTickets: (opts: {
     count: number;
     mode: WorkerSimulationMode;
@@ -34,7 +37,7 @@ export function WorkerMonitoringView({
   config,
   snapshot,
   onChangeStatus,
-  onSimulateAdvance,
+  onQueueAction,
   onSimulateGenerateTickets,
   onClearSimulatedTickets,
   onToggleTimeBasedTicketing,
@@ -137,10 +140,13 @@ export function WorkerMonitoringView({
     }
   };
 
-  const handleAdvance = async (outcome: "COMPLETED" | "MISSED") => {
+  const handleQueueAction = async (
+    action: "CALL" | "MISSED" | "COMPLETE",
+    entryId?: string
+  ) => {
     setIsAdvancing(true);
     try {
-      await onSimulateAdvance(outcome);
+      await onQueueAction(action, entryId);
     } finally {
       setIsAdvancing(false);
     }
@@ -235,25 +241,47 @@ export function WorkerMonitoringView({
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
         <div className="lg:col-span-8 bg-white border border-[#DFE8DD] rounded-[16px] p-5 md:p-6 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h3 className="font-bold text-[19px] text-[#183F2A]">
-              Daftar antrean {config.rideDisplayName}
-            </h3>
-            <div className="flex items-center gap-2">
+            <div>
+              <h3 className="font-bold text-[19px] text-[#183F2A]">
+                Daftar antrean {config.rideDisplayName}
+              </h3>
+              <p className="text-[12px] text-[#617368]">
+                Mode{" "}
+                <strong>
+                  {config.effectiveVisitMode === "PEAK" ? "Peak" : "Off-Peak"}
+                </strong>{" "}
+                · maks {config.activeBatchCapacity ?? config.maxParticipantsCap}{" "}
+                org/batch ({config.activeBatchDurationMin ?? 60} mnt)
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
-                disabled={isAdvancing || snapshot.entries.length === 0}
-                onClick={() => handleAdvance("COMPLETED")}
-                className="bg-[#EDF6E8] hover:bg-[#dceccf] disabled:opacity-45 border border-[#A8C943]/50 text-[#183F2A] font-bold text-[12px] px-3 py-1.5 rounded-lg cursor-pointer"
+                disabled={
+                  isAdvancing ||
+                  snapshot.entries.filter((e) => e.status === "QUEUED")
+                    .length === 0
+                }
+                onClick={() => handleQueueAction("CALL")}
+                className="bg-[#4D8B45] hover:bg-[#3d7236] disabled:opacity-45 text-white font-bold text-[12px] px-3 py-1.5 rounded-lg cursor-pointer"
               >
-                ▶ Simulasikan Giliran Berikutnya
+                ▶ Panggil
               </button>
               <button
                 type="button"
                 disabled={isAdvancing || snapshot.calledCount === 0}
-                onClick={() => handleAdvance("MISSED")}
+                onClick={() => handleQueueAction("MISSED")}
                 className="bg-[#F7F9F6] hover:bg-[#FDECE9] disabled:opacity-45 border border-[#DFE8DD] text-[#617368] hover:text-[#9B2C20] font-bold text-[12px] px-3 py-1.5 rounded-lg cursor-pointer"
               >
-                Tandai Missed
+                Missed
+              </button>
+              <button
+                type="button"
+                disabled={isAdvancing || snapshot.calledCount === 0}
+                onClick={() => handleQueueAction("COMPLETE")}
+                className="bg-[#183F2A] hover:bg-[#263B29] disabled:opacity-45 text-white font-bold text-[12px] px-3 py-1.5 rounded-lg cursor-pointer"
+              >
+                Selesai
               </button>
             </div>
           </div>
@@ -289,15 +317,41 @@ export function WorkerMonitoringView({
                         {entry.batchCode}
                       </td>
                       <td className="py-3.5 px-3 text-right">
-                        <span
-                          className={`inline-block font-extrabold text-[11.5px] px-3 py-1 rounded-full ${
-                            entry.status === "CALLED"
-                              ? "bg-[#4D8B45] text-white"
-                              : "bg-[#EDF6E8] text-[#183F2A]"
-                          }`}
-                        >
-                          {entry.status}
-                        </span>
+                        <div className="inline-flex items-center justify-end gap-1.5">
+                          {entry.status === "CALLED" && (
+                            <>
+                              <button
+                                type="button"
+                                disabled={isAdvancing}
+                                onClick={() =>
+                                  handleQueueAction("MISSED", entry.id)
+                                }
+                                className="rounded-lg border border-[#DFE8DD] bg-white px-2 py-1 text-[11px] font-bold text-[#9B2C20] hover:bg-[#FDECE9] disabled:opacity-45 cursor-pointer"
+                              >
+                                Missed
+                              </button>
+                              <button
+                                type="button"
+                                disabled={isAdvancing}
+                                onClick={() =>
+                                  handleQueueAction("COMPLETE", entry.id)
+                                }
+                                className="rounded-lg bg-[#183F2A] px-2 py-1 text-[11px] font-bold text-white hover:bg-[#263B29] disabled:opacity-45 cursor-pointer"
+                              >
+                                Selesai
+                              </button>
+                            </>
+                          )}
+                          <span
+                            className={`inline-block font-extrabold text-[11.5px] px-3 py-1 rounded-full ${
+                              entry.status === "CALLED"
+                                ? "bg-[#4D8B45] text-white"
+                                : "bg-[#EDF6E8] text-[#183F2A]"
+                            }`}
+                          >
+                            {entry.status}
+                          </span>
+                        </div>
                       </td>
                     </tr>
                   ))}
@@ -350,6 +404,32 @@ export function WorkerMonitoringView({
             >
               Tutup Antrean
             </button>
+          </div>
+
+          <div className="border-t border-[#DFE8DD] pt-4 space-y-2">
+            <div className="rounded-xl bg-[#F7F9F6] border border-[#DFE8DD] p-3 space-y-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[12.5px] font-bold text-[#183F2A]">
+                  Mode Kunjungan
+                </span>
+                <span
+                  className={`text-[11px] font-extrabold px-2.5 py-0.5 rounded-full ${
+                    config.effectiveVisitMode === "PEAK"
+                      ? "bg-[#FEF6E0] text-[#9C6500]"
+                      : "bg-[#EDF6E8] text-[#3F783B]"
+                  }`}
+                >
+                  {config.effectiveVisitMode === "PEAK" ? "PEAK" : "OFF-PEAK"}
+                </span>
+              </div>
+              <p className="text-[11.5px] text-[#617368]">
+                {config.activeBatchCapacity ?? config.maxParticipantsCap} org/batch ·{" "}
+                {config.activeBatchDurationMin ?? 60} menit/batch
+              </p>
+              <p className="text-[11px] text-[#899285]">
+                Diatur oleh Super Admin (read-only)
+              </p>
+            </div>
           </div>
 
           <div className="border-t border-[#DFE8DD] pt-4 space-y-2">

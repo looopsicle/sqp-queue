@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
   RideOperationalStatus,
   WorkerConfigPayload,
@@ -18,13 +18,13 @@ import {
   renderQrTicketCardPngDataUrl,
 } from "../../utils/qrTicketCodec";
 import {
-  BUNDLING_OPTIONS,
   WorkerBuatTiketSubView,
   WorkerNavTab,
   WorkerPemeriksaanSubView,
   WorkerReceiptMode,
   getWorkerAttractionMeta,
 } from "../../components/worker/workerTypes";
+import { ModalDialog } from "../../components/ModalDialog";
 import { WorkerLoginScreen } from "../../components/worker/WorkerLoginScreen";
 import { WorkerSidebar } from "../../components/worker/WorkerSidebar";
 import { WorkerTopBar } from "../../components/worker/WorkerTopBar";
@@ -39,7 +39,6 @@ import { WorkerPemeriksaanView } from "../../components/worker/WorkerPemeriksaan
 import { WorkerCatatKendalaView } from "../../components/worker/WorkerCatatKendalaView";
 import { WorkerRiwayatView } from "../../components/worker/WorkerRiwayatView";
 import { WorkerPrintQrModal } from "../../components/worker/WorkerPrintQrModal";
-import { WorkerConfirmModal } from "../../components/worker/WorkerConfirmModal";
 
 const EMPTY_QUEUE_SNAPSHOT: WorkerQueueSnapshotPayload = {
   operationalStatus: "BUKA",
@@ -83,17 +82,37 @@ export default function WorkerPortalPage() {
   // Create Ticket Form State
   const [receiptMode, setReceiptMode] = useState<WorkerReceiptMode>("pos");
   const [posReceiptNumber, setPosReceiptNumber] = useState("");
-  const [selectedBundling, setSelectedBundling] = useState(
-    BUNDLING_OPTIONS[0].label
-  );
+  const [ocrVerifiedReceiptNumber, setOcrVerifiedReceiptNumber] = useState<
+    string | null
+  >(null);
+  const [selectedBundling, setSelectedBundling] = useState("");
   const [adultCount, setAdultCount] = useState(2);
   const [childCount, setChildCount] = useState(1);
   const [isSubmittingQr, setIsSubmittingQr] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  // Modals & Toast
+  // Forced First-Login Password Change State
+  const [currentPwdInput, setCurrentPwdInput] = useState("");
+  const [newPwdInput, setNewPwdInput] = useState("");
+  const [confirmPwdInput, setConfirmPwdInput] = useState("");
+  const [pwdChangeError, setPwdChangeError] = useState<string | null>(null);
+  const [isChangingPwd, setIsChangingPwd] = useState(false);
+
+  // Modals & Sign-Out Reason State
   const [showPrintModal, setShowPrintModal] = useState(false);
+  const [claimedAlert, setClaimedAlert] = useState<{
+    claimCode: string;
+    claimedBy?: string;
+  } | null>(null);
+  const claimWatchRef = useRef<{ qrId: string | null; active: boolean }>({
+    qrId: null,
+    active: false,
+  });
+  const claimReturnTimerRef = useRef<number | null>(null);
   const [showLogoutConfirm, setShowLogoutConfirm] = useState(false);
+  const [logoutReason, setLogoutReason] = useState("Pergantian shift / Menggantikan karyawan");
+  const [logoutNote, setLogoutNote] = useState("");
+  const [logoutError, setLogoutError] = useState<string | null>(null);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const [toast, setToast] = useState<string | null>(null);
 
@@ -127,6 +146,22 @@ export default function WorkerPortalPage() {
     }, 3400);
   }, []);
 
+  const returnToCreateNewTicket = useCallback(() => {
+    if (claimReturnTimerRef.current !== null) {
+      window.clearTimeout(claimReturnTimerRef.current);
+      claimReturnTimerRef.current = null;
+    }
+    claimWatchRef.current = { qrId: null, active: false };
+    setClaimedAlert(null);
+    setShowPrintModal(false);
+    setActiveQr(null);
+    setPosReceiptNumber("");
+    setSelectedBundling("");
+    setOcrVerifiedReceiptNumber(null);
+    setFormError(null);
+    setBuatTiketSubView("scan");
+  }, []);
+
   const loadWorkerWorkspaceData = useCallback(async () => {
     const cfgRes = await fetch("/api/worker/config", { cache: "no-store" });
     if (cfgRes.status === 401) {
@@ -152,16 +187,38 @@ export default function WorkerPortalPage() {
     if (qrRes && qrRes.ok) {
       const qrData = (await qrRes.json()) as { qrs?: WorkerQrTicketRecord[] };
       if (qrData.qrs) {
-        setIssuedQrs(qrData.qrs);
+        const list = qrData.qrs;
+        setIssuedQrs(list);
         setActiveQr((prev) =>
-          prev ? qrData.qrs!.find((q) => q.id === prev.id) || prev : null
+          prev ? list.find((q) => q.id === prev.id) || prev : null
         );
+
+        const watch = claimWatchRef.current;
+        if (watch.active && watch.qrId) {
+          const watched = list.find((q) => q.id === watch.qrId);
+          if (watched && watched.status === "CLAIMED") {
+            claimWatchRef.current = { qrId: null, active: false };
+            setClaimedAlert({
+              claimCode: watched.claimCode,
+              claimedBy: watched.claimedByUsername,
+            });
+            showToast(
+              `✓ Tiket ${watched.claimCode} berhasil diklaim pengunjung!`
+            );
+            if (claimReturnTimerRef.current !== null) {
+              window.clearTimeout(claimReturnTimerRef.current);
+            }
+            claimReturnTimerRef.current = window.setTimeout(() => {
+              returnToCreateNewTicket();
+            }, 1600);
+          }
+        }
       }
     } else if (!cfgData.canIssueQr) {
       setIssuedQrs([]);
       setActiveQr(null);
     }
-  }, []);
+  }, [returnToCreateNewTicket, showToast]);
 
   // Bootstrap authenticated staff session on load
   useEffect(() => {
@@ -196,6 +253,38 @@ export default function WorkerPortalPage() {
     return () => clearInterval(interval);
   }, [config, loadWorkerWorkspaceData]);
 
+  // Track active unclaimed QR shown on result screen & poll fast (1.5s) until visitor scans it
+  const isWaitingForVisitorScan = Boolean(
+    config &&
+      activeTab === "buat-tiket" &&
+      buatTiketSubView === "result" &&
+      activeQr &&
+      activeQr.status === "AVAILABLE"
+  );
+
+  useEffect(() => {
+    claimWatchRef.current = {
+      qrId: isWaitingForVisitorScan ? activeQr?.id ?? null : null,
+      active: isWaitingForVisitorScan,
+    };
+  }, [isWaitingForVisitorScan, activeQr?.id]);
+
+  useEffect(() => {
+    if (!isWaitingForVisitorScan) return;
+    const fastInterval = setInterval(() => {
+      void loadWorkerWorkspaceData();
+    }, 1500);
+    return () => clearInterval(fastInterval);
+  }, [isWaitingForVisitorScan, loadWorkerWorkspaceData]);
+
+  useEffect(() => {
+    return () => {
+      if (claimReturnTimerRef.current !== null) {
+        window.clearTimeout(claimReturnTimerRef.current);
+      }
+    };
+  }, []);
+
   const handleLogin = async (identifier: string, password: string) => {
     setIsLoggingIn(true);
     setLoginError(null);
@@ -224,18 +313,83 @@ export default function WorkerPortalPage() {
     }
   };
 
-  const handleConfirmLogout = async () => {
+  const handleConfirmLogout = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    if (!logoutReason.trim()) {
+      setLogoutError("Pilih alasan sign out terlebih dahulu.");
+      return;
+    }
+    if (logoutReason === "Lainnya" && !logoutNote.trim()) {
+      setLogoutError("Tuliskan keterangan alasan sign out.");
+      return;
+    }
+    setLogoutError(null);
     setIsLoggingOut(true);
     try {
-      await fetch("/api/worker/auth/logout", { method: "POST" });
+      await fetch("/api/worker/auth/logout", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          reason: logoutReason.trim(),
+          note: logoutNote.trim(),
+        }),
+      });
     } finally {
       setIsLoggingOut(false);
       setShowLogoutConfirm(false);
+      setLogoutNote("");
       setConfig(null);
       setIssuedQrs([]);
       setActiveQr(null);
       setQueueSnapshot(EMPTY_QUEUE_SNAPSHOT);
       setActiveTab("beranda");
+    }
+  };
+
+  const handleForcedPasswordChange = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPwdChangeError(null);
+    if (!currentPwdInput || !newPwdInput || !confirmPwdInput) {
+      setPwdChangeError("Semua kolom password wajib diisi.");
+      return;
+    }
+    if (newPwdInput.length < 8) {
+      setPwdChangeError("Password baru minimal 8 karakter.");
+      return;
+    }
+    if (newPwdInput !== confirmPwdInput) {
+      setPwdChangeError("Konfirmasi password baru tidak cocok.");
+      return;
+    }
+    setIsChangingPwd(true);
+    try {
+      const res = await fetch("/api/worker/auth/change-password", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          currentPassword: currentPwdInput,
+          newPassword: newPwdInput,
+        }),
+      });
+      const data = (await res.json()) as {
+        error?: string;
+        staff?: WorkerConfigPayload["staff"];
+      };
+      if (!res.ok) {
+        setPwdChangeError(data.error || "Gagal mengganti password.");
+        return;
+      }
+      setCurrentPwdInput("");
+      setNewPwdInput("");
+      setConfirmPwdInput("");
+      setConfig((prev) =>
+        prev && data.staff ? { ...prev, staff: data.staff } : prev
+      );
+      showToast("Password berhasil diperbarui! Selamat bertugas.");
+    } catch {
+      setPwdChangeError("Tidak dapat terhubung ke server API.");
+    } finally {
+      setIsChangingPwd(false);
     }
   };
 
@@ -257,6 +411,7 @@ export default function WorkerPortalPage() {
     if (!config) return;
     const rand = Math.floor(1000 + Math.random() * 9000);
     setReceiptMode("pos");
+    setOcrVerifiedReceiptNumber(null);
     setPosReceiptNumber(
       config.staff.assignedAttractionId === "sqp-express"
         ? `SQP-${rand}`
@@ -267,24 +422,15 @@ export default function WorkerPortalPage() {
 
   const handleBundlingChange = (label: string) => {
     setSelectedBundling(label);
-    const preset = BUNDLING_OPTIONS.find((b) => b.label === label);
-    if (preset && config) {
-      const cap = config.maxParticipantsCap;
-      const total = preset.adults + preset.children;
-      if (total <= cap) {
-        setAdultCount(preset.adults);
-        setChildCount(preset.children);
-      } else {
-        setAdultCount(Math.min(preset.adults, cap));
-        setChildCount(Math.max(0, cap - Math.min(preset.adults, cap)));
-      }
-    }
   };
 
   const handleUseOcrResult = (ocr: WorkerOcrResponse) => {
     if (!config) return;
+    const normalizedOrder = (ocr.orderNumber || "").trim().toUpperCase();
     setReceiptMode("pos");
+    setSelectedBundling("");
     setPosReceiptNumber(ocr.orderNumber || "");
+    setOcrVerifiedReceiptNumber(normalizedOrder || null);
     const cap = config.maxParticipantsCap;
     const total = ocr.totalQuantity ?? 1;
     const boundedAdults = Math.min(ocr.adultCount ?? total, cap);
@@ -304,6 +450,13 @@ export default function WorkerPortalPage() {
     if (!config) return;
     setFormError(null);
     setIsSubmittingQr(true);
+    const resolvedCreationSource =
+      receiptMode === "bundling"
+        ? "BUNDLING_MANUAL"
+        : ocrVerifiedReceiptNumber &&
+            posReceiptNumber.trim().toUpperCase() === ocrVerifiedReceiptNumber
+          ? "POS_OCR"
+          : "POS_MANUAL";
     try {
       const res = await fetch("/api/worker/qr", {
         method: "POST",
@@ -312,6 +465,7 @@ export default function WorkerPortalPage() {
           posReceiptNumber: receiptMode === "pos" ? posReceiptNumber : "",
           bundlingName:
             receiptMode === "bundling" ? selectedBundling : undefined,
+          creationSource: resolvedCreationSource,
           adultCount,
           childCount,
           targetOrigin: targetLanOrigin,
@@ -330,6 +484,7 @@ export default function WorkerPortalPage() {
 
       setActiveQr(data.qr);
       if (data.qrs) setIssuedQrs(data.qrs);
+      setOcrVerifiedReceiptNumber(null);
       setBuatTiketSubView("result");
       showToast(`QR Klaim ${data.qr.claimCode} berhasil diterbitkan!`);
       void loadWorkerWorkspaceData();
@@ -367,11 +522,14 @@ export default function WorkerPortalPage() {
     }
   };
 
-  const handleSimulateAdvance = async (outcome: "COMPLETED" | "MISSED") => {
+  const handleQueueAction = async (
+    action: "CALL" | "MISSED" | "COMPLETE",
+    entryId?: string
+  ) => {
     const res = await fetch("/api/worker/queue/advance", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ outcome }),
+      body: JSON.stringify({ action, ...(entryId ? { entryId } : {}) }),
     });
     if (res.ok) {
       const data = (await res.json()) as {
@@ -532,6 +690,80 @@ export default function WorkerPortalPage() {
     );
   }
 
+  if (config.staff.mustChangePassword) {
+    return (
+      <div className="min-h-screen bg-[#F7F9F6] flex items-center justify-center p-5 text-[#183F2A]">
+        <div className="w-full max-w-md rounded-3xl border border-[#DFE8DD] bg-white p-7 shadow-lg">
+          <span className="inline-block rounded-full bg-[#FEF6E0] px-3 py-1 text-[11px] font-extrabold text-[#9C6500]">
+            KEAMANAN LOGIN PERTAMA
+          </span>
+          <h1 className="mt-3 text-2xl font-extrabold text-[#183F2A]">
+            Ganti Password Wajib
+          </h1>
+          <p className="mt-1.5 text-sm text-[#617368]">
+            Halo <strong>{config.staff.fullName}</strong>, akun baru wajib mengganti password awal sebelum mengakses operasional wahana.
+          </p>
+
+          <form onSubmit={(e) => void handleForcedPasswordChange(e)} className="mt-5 space-y-3.5">
+            <div>
+              <label htmlFor="worker-pwd-current" className="block text-xs font-bold text-[#183F2A]">
+                Password Awal / Saat Ini
+              </label>
+              <input
+                id="worker-pwd-current"
+                type="password"
+                value={currentPwdInput}
+                onChange={(e) => setCurrentPwdInput(e.target.value)}
+                required
+                className="mt-1 w-full rounded-xl border border-[#DCE4D8] px-3.5 py-2.5 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="worker-pwd-new" className="block text-xs font-bold text-[#183F2A]">
+                Password Baru (minimal 8 karakter)
+              </label>
+              <input
+                id="worker-pwd-new"
+                type="password"
+                minLength={8}
+                value={newPwdInput}
+                onChange={(e) => setNewPwdInput(e.target.value)}
+                required
+                className="mt-1 w-full rounded-xl border border-[#DCE4D8] px-3.5 py-2.5 text-sm"
+              />
+            </div>
+            <div>
+              <label htmlFor="worker-pwd-confirm" className="block text-xs font-bold text-[#183F2A]">
+                Konfirmasi Password Baru
+              </label>
+              <input
+                id="worker-pwd-confirm"
+                type="password"
+                minLength={8}
+                value={confirmPwdInput}
+                onChange={(e) => setConfirmPwdInput(e.target.value)}
+                required
+                className="mt-1 w-full rounded-xl border border-[#DCE4D8] px-3.5 py-2.5 text-sm"
+              />
+            </div>
+            {pwdChangeError && (
+              <p role="alert" className="rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-700">
+                {pwdChangeError}
+              </p>
+            )}
+            <button
+              type="submit"
+              disabled={isChangingPwd}
+              className="w-full min-h-[48px] rounded-xl bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-sm cursor-pointer disabled:opacity-50"
+            >
+              {isChangingPwd ? "Menyimpan..." : "Simpan Password & Masuk Portal"}
+            </button>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   const attractionId = config.staff.assignedAttractionId;
   const meta = getWorkerAttractionMeta(attractionId);
   const qrRideId: WorkerQrAttractionId =
@@ -572,9 +804,29 @@ export default function WorkerPortalPage() {
           <div
             role="status"
             aria-live="polite"
-            className="fixed bottom-5 right-5 z-50 bg-[#183F2A] text-white border-2 border-[#A8C943] px-4 py-3 rounded-2xl shadow-xl text-[13px] font-bold max-w-sm"
+            className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl shadow-xl text-[13px] font-bold max-w-sm flex items-center gap-2.5 ${
+              toast.startsWith("✓")
+                ? "bg-[#166534] text-white border-2 border-[#A8C943]"
+                : "bg-[#183F2A] text-white border-2 border-[#A8C943]"
+            }`}
           >
-            {toast}
+            {toast.startsWith("✓") && (
+              <span className="grid h-6 w-6 shrink-0 place-items-center rounded-full bg-[#4D8B45] text-white">
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 20 20"
+                  fill="currentColor"
+                  className="h-4 w-4"
+                >
+                  <path
+                    fillRule="evenodd"
+                    d="M16.704 4.153a.75.75 0 0 1 .143 1.052l-8 10.5a.75.75 0 0 1-1.127.075l-4.5-4.5a.75.75 0 0 1 1.06-1.06l3.894 3.893 7.48-9.817a.75.75 0 0 1 1.05-.143Z"
+                    clipRule="evenodd"
+                  />
+                </svg>
+              </span>
+            )}
+            <span>{toast.startsWith("✓") ? toast.slice(1).trim() : toast}</span>
           </div>
         )}
 
@@ -621,7 +873,12 @@ export default function WorkerPortalPage() {
                   childCount={childCount}
                   isSubmitting={isSubmittingQr}
                   formError={formError}
-                  onChangeReceiptMode={setReceiptMode}
+                  onChangeReceiptMode={(mode) => {
+                    setReceiptMode(mode);
+                    if (mode === "bundling") {
+                      setOcrVerifiedReceiptNumber(null);
+                    }
+                  }}
                   onChangePosReceiptNumber={setPosReceiptNumber}
                   onGenerateSampleReceipt={handleGenerateSampleReceipt}
                   onChangeBundling={handleBundlingChange}
@@ -651,11 +908,7 @@ export default function WorkerPortalPage() {
                   onOpenPrintModal={() => setShowPrintModal(true)}
                   onDownloadPng={handleDownloadQrPng}
                   onCopyText={handleCopyText}
-                  onResetAndStartNew={() => {
-                    setActiveQr(null);
-                    setPosReceiptNumber("");
-                    setBuatTiketSubView("scan");
-                  }}
+                  onResetAndStartNew={returnToCreateNewTicket}
                 />
               )}
 
@@ -702,7 +955,7 @@ export default function WorkerPortalPage() {
               config={config}
               snapshot={queueSnapshot}
               onChangeStatus={handleChangeQueueStatus}
-              onSimulateAdvance={handleSimulateAdvance}
+              onQueueAction={handleQueueAction}
               onSimulateGenerateTickets={handleSimulateGenerateTickets}
               onClearSimulatedTickets={handleClearSimulatedTickets}
               onToggleTimeBasedTicketing={handleToggleTimeBasedTicketing}
@@ -742,20 +995,149 @@ export default function WorkerPortalPage() {
         onClose={() => setShowPrintModal(false)}
       />
 
-      {/* Keluar Akun Modal (Figma 193:4881) */}
-      <WorkerConfirmModal
+      {/* Instant Checkmark Confirmation When Visitor Scans QR */}
+      <ModalDialog
+        open={Boolean(claimedAlert)}
+        onClose={returnToCreateNewTicket}
+        ariaLabelledBy="worker-qr-claimed-title"
+        className="w-full max-w-[380px] rounded-3xl bg-white p-6 text-center shadow-2xl border-2 border-[#4D8B45]"
+      >
+        {claimedAlert && (
+          <div className="space-y-4">
+            <div className="mx-auto grid h-16 w-16 place-items-center rounded-full bg-[#4D8B45] text-white shadow-md">
+              <svg
+                aria-hidden="true"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                strokeWidth={3}
+                className="h-9 w-9"
+              >
+                <path
+                  strokeLinecap="round"
+                  strokeLinejoin="round"
+                  d="m4.5 12.75 6 6 9-13.5"
+                />
+              </svg>
+            </div>
+            <div>
+              <span className="inline-block rounded-full bg-[#DCFCE7] px-3 py-0.5 text-[11px] font-extrabold text-[#166534]">
+                SCAN BERHASIL
+              </span>
+              <h1
+                id="worker-qr-claimed-title"
+                className="mt-2 text-xl font-extrabold text-[#183F2A]"
+              >
+                Tiket Berhasil Diklaim!
+              </h1>
+              <p className="mt-1 text-xs font-mono font-bold text-[#4D8B45]">
+                {claimedAlert.claimCode}
+              </p>
+              <p className="mt-1.5 text-sm text-[#617368]">
+                {claimedAlert.claimedBy
+                  ? `Sudah masuk ke akun ${claimedAlert.claimedBy}. `
+                  : "Tiket sudah masuk ke akun pengunjung. "}
+                Kembali ke pembuatan tiket baru...
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={returnToCreateNewTicket}
+              className="w-full min-h-[46px] rounded-xl bg-[#4D8B45] hover:bg-[#3d7236] text-white font-bold text-sm cursor-pointer"
+            >
+              Buat Tiket Baru Sekarang
+            </button>
+          </div>
+        )}
+      </ModalDialog>
+
+      {/* Keluar Akun Modal with Required Sign-Out Reason Alert to Super Admin */}
+      <ModalDialog
         open={showLogoutConfirm}
-        badgeText="KONFIRMASI"
-        badgeTone="danger"
-        title="Keluar dari Staff Portal?"
-        description="Anda perlu masuk kembali untuk melanjutkan pekerjaan operasional pada wahana Anda."
-        confirmLabel="Ya, Keluar"
-        cancelLabel="Batal"
-        confirmVariant="danger"
-        isBusy={isLoggingOut}
-        onConfirm={handleConfirmLogout}
-        onCancel={() => setShowLogoutConfirm(false)}
-      />
+        onClose={() => setShowLogoutConfirm(false)}
+        ariaLabelledBy="worker-logout-reason-title"
+        className="w-full max-w-[420px] rounded-3xl bg-white p-6 shadow-2xl border border-[#DFE8DD]"
+      >
+        <form onSubmit={(e) => void handleConfirmLogout(e)} className="space-y-4">
+          <div>
+            <span className="inline-block rounded-full bg-[#FDECE9] px-3 py-0.5 text-[11px] font-extrabold text-[#9B2C20]">
+              LAPORAN SIGN OUT KE SUPER ADMIN
+            </span>
+            <h1 id="worker-logout-reason-title" className="mt-2 text-xl font-extrabold text-[#183F2A]">
+              Keluar dari Staff Portal?
+            </h1>
+            <p className="mt-1 text-xs text-[#617368]">
+              Pilih alasan keluar agar Super Admin menerima notifikasi pergantian petugas secara langsung.
+            </p>
+          </div>
+
+          <div className="space-y-2">
+            {[
+              "Pergantian shift / Menggantikan karyawan",
+              "Istirahat (Break)",
+              "Selesai shift operasional",
+              "Keperluan mendesak",
+              "Lainnya",
+            ].map((reasonOpt) => (
+              <label
+                key={reasonOpt}
+                className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm font-semibold cursor-pointer ${
+                  logoutReason === reasonOpt
+                    ? "border-[#4D8B45] bg-[#EDF6E8] text-[#183F2A]"
+                    : "border-[#DFE8DD] bg-[#F7F9F6] text-[#263A2F]"
+                }`}
+              >
+                <input
+                  type="radio"
+                  name="logoutReason"
+                  value={reasonOpt}
+                  checked={logoutReason === reasonOpt}
+                  onChange={() => setLogoutReason(reasonOpt)}
+                  className="accent-[#4D8B45]"
+                />
+                <span>{reasonOpt}</span>
+              </label>
+            ))}
+          </div>
+
+          <div>
+            <label htmlFor="worker-logout-note" className="block text-xs font-bold text-[#183F2A]">
+              Catatan tambahan {logoutReason === "Lainnya" ? "(wajib diisi)" : "(opsional)"}
+            </label>
+            <input
+              id="worker-logout-note"
+              type="text"
+              value={logoutNote}
+              onChange={(e) => setLogoutNote(e.target.value)}
+              placeholder="Contoh: Digantikan oleh Raka hingga pukul 15.00"
+              className="mt-1 w-full rounded-xl border border-[#DCE4D8] px-3.5 py-2 text-sm"
+            />
+          </div>
+
+          {logoutError && (
+            <p role="alert" className="text-xs font-semibold text-[#C94B3C]">
+              {logoutError}
+            </p>
+          )}
+
+          <div className="grid grid-cols-2 gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => setShowLogoutConfirm(false)}
+              className="min-h-[44px] rounded-xl border border-[#DCE4D8] bg-white text-sm font-bold text-[#617368] cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={isLoggingOut}
+              className="min-h-[44px] rounded-xl bg-[#C94B3C] hover:bg-[#a93a2d] text-sm font-bold text-white cursor-pointer disabled:opacity-50"
+            >
+              {isLoggingOut ? "Mengirim..." : "Kirim & Keluar"}
+            </button>
+          </div>
+        </form>
+      </ModalDialog>
     </div>
   );
 }

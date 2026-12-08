@@ -385,6 +385,7 @@ model WorkerQrTicket {
   attractionName     String
   activityName       String
   bundlingName       String?
+  creationSource     String                 @default("POS_MANUAL") // POS_OCR | POS_MANUAL | BUNDLING_MANUAL | ADMIN_MANUAL
   adultCount         Int                    @default(0)
   childCount         Int                    @default(0)
   totalParticipants  Int
@@ -424,6 +425,8 @@ model VisitorTicket {
   estimatedBoardingTime String
   joinedQueueAt         String
   usedDateText          String?
+  usedAt                DateTime? @db.Timestamptz(6)
+  completedSubActivitiesJson String @default("[]")
   expiresAt             DateTime? @db.Timestamptz(6)
   createdAt             DateTime  @default(now())
   updatedAt             DateTime  @updatedAt
@@ -443,6 +446,7 @@ model StaffAccount {
   assignedAttractionId String // sqp-express | adventure-ropes | wall-climbing
   avatarUrl            String                 @default("")
   isActive             Boolean                @default(true)
+  mustChangePassword   Boolean                @default(false)
   createdAt            DateTime               @default(now()) @db.Timestamptz(6)
   updatedAt            DateTime               @updatedAt @db.Timestamptz(6)
   sessions             StaffSession[]

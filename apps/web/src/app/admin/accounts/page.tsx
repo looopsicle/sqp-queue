@@ -7,8 +7,10 @@ import {
   AdminAttractionSummary,
   AdminStaffMember,
   adminFetch,
+  downloadCsvFile,
   formatTimeWib,
 } from "../../../lib/adminApi";
+import { isAttractionVisible } from "../../../lib/featureFlags";
 
 interface AccountsResponse {
   registeredAccounts: {
@@ -39,6 +41,7 @@ interface StaffFormState {
   password: string;
   assignedAttractionId: string;
   isActive: boolean;
+  mustChangePassword: boolean;
 }
 
 const EMPTY_STAFF_FORM: StaffFormState = {
@@ -47,6 +50,7 @@ const EMPTY_STAFF_FORM: StaffFormState = {
   password: "",
   assignedAttractionId: "",
   isActive: true,
+  mustChangePassword: true,
 };
 
 export default function AccountsPage() {
@@ -97,7 +101,9 @@ export default function AccountsPage() {
     }
 
     if (attrRes.ok && attrRes.data) {
-      setAttractions(attrRes.data.attractions);
+      setAttractions(
+        attrRes.data.attractions.filter((a) => isAttractionVisible(a.id))
+      );
     }
     if (accRes.ok && accRes.data) {
       setAccountsData(accRes.data);
@@ -128,6 +134,7 @@ export default function AccountsPage() {
       password: "",
       assignedAttractionId: s.assignedAttractionId,
       isActive: s.isActive,
+      mustChangePassword: Boolean(s.mustChangePassword),
     });
     setEditTarget(s);
   }
@@ -170,6 +177,7 @@ export default function AccountsPage() {
           email: form.email.trim(),
           assignedAttractionId: form.assignedAttractionId,
           isActive: form.isActive,
+          mustChangePassword: form.mustChangePassword,
           ...(form.password.trim() ? { password: form.password } : {}),
         }),
       }
@@ -208,6 +216,53 @@ export default function AccountsPage() {
   const safePage = Math.min(page, totalPages);
   const pagedStaff = staffList.slice((safePage - 1) * pageSize, safePage * pageSize);
 
+  function handleExportCsv() {
+    const stamp = new Date().toISOString().slice(0, 10);
+    if (tab === "staff") {
+      downloadCsvFile(
+        `sqp-akun-petugas-${stamp}.csv`,
+        ["Kode", "Nama Lengkap", "Username", "Email", "Wahana", "Status", "Wajib Ganti Password"],
+        staffList.map((s) => [
+          s.employeeCode,
+          s.fullName,
+          s.username,
+          s.email,
+          s.assignedAttractionName,
+          s.isActive ? "Aktif" : "Nonaktif",
+          s.mustChangePassword ? "Ya" : "Tidak",
+        ])
+      );
+      return;
+    }
+    if (tab === "registered") {
+      downloadCsvFile(
+        `sqp-akun-pengunjung-${stamp}.csv`,
+        ["Nama", "Username", "Email", "Tiket Aktif", "Riwayat", "Terdaftar"],
+        (accountsData?.registeredAccounts ?? []).map((a) => [
+          a.fullName,
+          a.username,
+          a.email,
+          a.activeTicketCount,
+          a.historyTicketCount,
+          formatTimeWib(a.createdAt),
+        ])
+      );
+      return;
+    }
+    downloadCsvFile(
+      `sqp-sesi-tamu-${stamp}.csv`,
+      ["ID Sesi", "Status", "Tiket Aktif", "Sisa Jam", "Dibuat", "Kedaluwarsa"],
+      (accountsData?.guestSessions ?? []).map((gs) => [
+        gs.id,
+        gs.status,
+        gs.activeTicketCount,
+        gs.remainingHours,
+        formatTimeWib(gs.createdAt),
+        formatTimeWib(gs.expiresAt),
+      ])
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
@@ -218,15 +273,24 @@ export default function AccountsPage() {
           </p>
         </div>
 
-        {tab === "staff" && (
+        <div className="flex flex-wrap items-center gap-2">
           <button
             type="button"
-            onClick={openAddStaff}
-            className="cursor-pointer rounded-xl bg-[#4D8B45] px-4 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-[#3F783B]"
+            onClick={handleExportCsv}
+            className="cursor-pointer rounded-xl border border-[#DCE4D8] bg-white px-4 py-2.5 text-sm font-bold text-[#4D8B45] hover:bg-[#E8EFD9]"
           >
-            + Tambah Petugas
+            Export CSV
           </button>
-        )}
+          {tab === "staff" && (
+            <button
+              type="button"
+              onClick={openAddStaff}
+              className="cursor-pointer rounded-xl bg-[#4D8B45] px-4 py-2.5 text-sm font-bold text-white shadow-xs hover:bg-[#3F783B]"
+            >
+              + Tambah Petugas
+            </button>
+          )}
+        </div>
       </div>
 
       {feedback && (
@@ -393,15 +457,22 @@ export default function AccountsPage() {
                           {s.assignedAttractionName}
                         </td>
                         <td data-label="Status" className="p-3">
-                          <span
-                            className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-bold ${
-                              s.isActive
-                                ? "bg-[#DCFCE7] text-[#166534]"
-                                : "bg-[#FEE2E2] text-[#991B1B]"
-                            }`}
-                          >
-                            {s.isActive ? "Aktif" : "Nonaktif"}
-                          </span>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <span
+                              className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-bold ${
+                                s.isActive
+                                  ? "bg-[#DCFCE7] text-[#166534]"
+                                  : "bg-[#FEE2E2] text-[#991B1B]"
+                              }`}
+                            >
+                              {s.isActive ? "Aktif" : "Nonaktif"}
+                            </span>
+                            {s.mustChangePassword && (
+                              <span className="inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                                Wajib Ganti Password
+                              </span>
+                            )}
+                          </div>
                         </td>
                         <td data-label="Aksi" className="p-3 text-right">
                           <div className="inline-flex gap-2">
@@ -781,13 +852,31 @@ export default function AccountsPage() {
                 aria-describedby="edit-s-pass-hint"
                 data-error="edit-s-pass-err"
                 value={form.password}
-                onChange={(e) => setForm((p) => ({ ...p, password: e.target.value }))}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setForm((p) => ({
+                    ...p,
+                    password: val,
+                    mustChangePassword: val.trim() ? true : p.mustChangePassword,
+                  }));
+                }}
                 placeholder="Kosongkan jika tidak ingin mengubah"
                 className="sqp-field-input w-full rounded-xl border border-[#DCE4D8] px-3.5 py-2.5 text-sm"
               />
               <span id="edit-s-pass-err" className="sqp-field-error">
                 Password baru minimal 6 karakter.
               </span>
+              <label className="mt-2.5 flex items-center gap-2 text-xs font-semibold text-[#33445E]">
+                <input
+                  type="checkbox"
+                  checked={form.mustChangePassword}
+                  onChange={(e) =>
+                    setForm((p) => ({ ...p, mustChangePassword: e.target.checked }))
+                  }
+                  className="h-4 w-4 rounded border-[#DCE4D8] accent-[#4D8B45]"
+                />
+                Wajibkan ganti password pada login berikutnya
+              </label>
             </div>
 
             <div>

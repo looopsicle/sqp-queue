@@ -48,6 +48,7 @@ export async function resolveStaffSessionFromRequest(
       employeeCode: session.staffAccount.employeeCode,
       assignedAttractionId: session.staffAccount.assignedAttractionId,
       avatarUrl: session.staffAccount.avatarUrl,
+      mustChangePassword: Boolean(session.staffAccount.mustChangePassword),
     },
   };
 }

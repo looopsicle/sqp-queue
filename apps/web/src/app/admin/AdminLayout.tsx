@@ -3,9 +3,15 @@
 import Image from "next/image";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { ModalDialog } from "../../components/ModalDialog";
-import { AdminProfile, adminFetch } from "../../lib/adminApi";
+import { useLivePolling } from "../../components/admin/useLivePolling";
+import {
+  AdminProfile,
+  AdminSignOutAlert,
+  adminFetch,
+  formatTimeWib,
+} from "../../lib/adminApi";
 
 const monitoringLinks = [
   { href: "/admin", label: "Dashboard Antrean", icon: "home" },
@@ -77,6 +83,8 @@ export default function AdminLayout({
   const [loggingOut, setLoggingOut] = useState(false);
   const [logoutModalOpen, setLogoutModalOpen] = useState(false);
   const [quickSearch, setQuickSearch] = useState("");
+  const [signOutAlerts, setSignOutAlerts] = useState<AdminSignOutAlert[]>([]);
+  const [acknowledgingId, setAcknowledgingId] = useState<string>("");
 
   useEffect(() => {
     if (isLogin) return;
@@ -105,6 +113,42 @@ export default function AdminLayout({
       active = false;
     };
   }, [isLogin, pathname, router]);
+
+  const loadSignOutAlerts = useCallback(async () => {
+    if (isLogin || !admin) return;
+    const res = await adminFetch<{ alerts: AdminSignOutAlert[] }>(
+      "/api/admin/alerts/signouts"
+    );
+    if (res.ok && res.data) {
+      setSignOutAlerts(res.data.alerts);
+    }
+  }, [isLogin, admin]);
+
+  useLivePolling(loadSignOutAlerts, 2500, !isLogin && Boolean(admin));
+
+  async function handleAckAlert(id: string) {
+    setAcknowledgingId(id);
+    const res = await adminFetch<{ ok: boolean }>(
+      `/api/admin/alerts/signouts/${encodeURIComponent(id)}/ack`,
+      { method: "PATCH" }
+    );
+    setAcknowledgingId("");
+    if (res.ok) {
+      setSignOutAlerts((prev) => prev.filter((a) => a.id !== id));
+    }
+  }
+
+  async function handleAckAllAlerts() {
+    setAcknowledgingId("ALL");
+    const res = await adminFetch<{ ok: boolean }>(
+      "/api/admin/alerts/signouts/ack-all",
+      { method: "POST" }
+    );
+    setAcknowledgingId("");
+    if (res.ok) {
+      setSignOutAlerts([]);
+    }
+  }
 
   async function handleLogout() {
     setLoggingOut(true);
@@ -198,6 +242,11 @@ export default function AdminLayout({
               >
                 <NavIcon name={link.icon} />
                 <span className="truncate">{link.label}</span>
+                {link.href === "/admin/activities" && signOutAlerts.length > 0 && (
+                  <span className="ml-auto inline-flex min-w-5 items-center justify-center rounded-full bg-amber-400 px-1.5 py-0.5 text-[10px] font-extrabold text-[#111B31]">
+                    {signOutAlerts.length}
+                  </span>
+                )}
               </Link>
             );
           })}
@@ -320,7 +369,62 @@ export default function AdminLayout({
           </div>
         </header>
 
-        <main className="px-4 py-6 md:px-8 md:py-7">{children}</main>
+        <main className="px-4 py-6 md:px-8 md:py-7">
+          {signOutAlerts.length > 0 && (
+            <section
+              role="status"
+              aria-live="polite"
+              className="mb-6 rounded-2xl border border-amber-300 bg-amber-50 p-4 text-[#111B31] shadow-xs"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex h-2.5 w-2.5 rounded-full bg-amber-500 animate-pulse" />
+                  <p className="text-sm font-extrabold text-amber-950">
+                    Notifikasi Sign Out Petugas ({signOutAlerts.length} belum dibaca)
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  disabled={acknowledgingId === "ALL"}
+                  onClick={() => void handleAckAllAlerts()}
+                  className="cursor-pointer rounded-lg border border-amber-400 bg-white px-3 py-1 text-xs font-bold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
+                >
+                  {acknowledgingId === "ALL" ? "Menandai..." : "Tandai Semua Dibaca"}
+                </button>
+              </div>
+              <div className="mt-3 space-y-2">
+                {signOutAlerts.slice(0, 4).map((alertItem) => (
+                  <div
+                    key={alertItem.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-white px-3.5 py-2.5 text-xs"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <p className="font-bold text-[#111B31]">
+                        {alertItem.staffName}{" "}
+                        <span className="font-semibold text-[#5B6B82]">
+                          ({alertItem.attractionName})
+                        </span>
+                      </p>
+                      <p className="mt-0.5 text-[#33445E]">{alertItem.summary}</p>
+                      <p className="mt-0.5 text-[11px] text-[#778274]">
+                        {formatTimeWib(alertItem.createdAt)}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      disabled={acknowledgingId === alertItem.id}
+                      onClick={() => void handleAckAlert(alertItem.id)}
+                      className="cursor-pointer rounded-lg bg-[#4D8B45] px-3 py-1.5 text-xs font-bold text-white hover:bg-[#3F783B] disabled:opacity-60"
+                    >
+                      {acknowledgingId === alertItem.id ? "..." : "Tandai Dibaca"}
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+          {children}
+        </main>
       </div>
 
       {/* Native <dialog> Logout Confirmation (Figma 461:7007) */}

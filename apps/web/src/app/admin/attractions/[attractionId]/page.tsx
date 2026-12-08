@@ -2,7 +2,8 @@
 
 import Link from "next/link";
 import { useParams } from "next/navigation";
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useState } from "react";
+import { useLivePolling } from "../../../../components/admin/useLivePolling";
 import {
   AdminActivityLogItem,
   AdminAttractionSummary,
@@ -42,6 +43,9 @@ export default function AttractionOperationsPage() {
 
   const [capacityInput, setCapacityInput] = useState("10");
   const [capacitySynced, setCapacitySynced] = useState(false);
+  const [peakCapInput, setPeakCapInput] = useState("15");
+  const [peakDurInput, setPeakDurInput] = useState("60");
+  const [visitModeSynced, setVisitModeSynced] = useState(false);
 
   const [verifyInput, setVerifyInput] = useState("");
   const [verifyResult, setVerifyResult] = useState<VerifyResponse | null>(null);
@@ -82,20 +86,14 @@ export default function AttractionOperationsPage() {
       setCapacityInput(String(res.data.attraction.maxParticipantsCap));
       setCapacitySynced(true);
     }
-  }, [attractionId, capacitySynced]);
+    if (!visitModeSynced) {
+      setPeakCapInput(String(res.data.attraction.peakBatchCapacity ?? 15));
+      setPeakDurInput(String(res.data.attraction.peakBatchDurationMin ?? 60));
+      setVisitModeSynced(true);
+    }
+  }, [attractionId, capacitySynced, visitModeSynced]);
 
-  useEffect(() => {
-    const t = window.setTimeout(() => {
-      void loadDetail();
-    }, 0);
-    const interval = window.setInterval(() => {
-      void loadDetail();
-    }, 5000);
-    return () => {
-      window.clearTimeout(t);
-      window.clearInterval(interval);
-    };
-  }, [loadDetail]);
+  useLivePolling(loadDetail, 2500, Boolean(attractionId), attractionId);
 
   if (loading) {
     return (
@@ -134,6 +132,9 @@ export default function AttractionOperationsPage() {
   async function handleUpdateConfig(payload: {
     operationalStatus?: "BUKA" | "JEDA" | "TUTUP";
     maxParticipantsCap?: number;
+    visitMode?: "OFF_PEAK" | "PEAK";
+    peakBatchCapacity?: number;
+    peakBatchDurationMin?: number;
   }) {
     setIsBusy(true);
     const res = await adminFetch<{ attraction: AdminAttractionSummary }>(
@@ -153,24 +154,37 @@ export default function AttractionOperationsPage() {
       flashSaved(
         `Kapasitas ${attraction.name} disimpan (${res.data.attraction.maxParticipantsCap}).`
       );
+    } else if (
+      payload.visitMode !== undefined ||
+      payload.peakBatchCapacity !== undefined ||
+      payload.peakBatchDurationMin !== undefined
+    ) {
+      setPeakCapInput(String(res.data.attraction.peakBatchCapacity ?? 15));
+      setPeakDurInput(String(res.data.attraction.peakBatchDurationMin ?? 60));
+      flashSaved(
+        `Mode Kunjungan ${attraction.name} disimpan (${res.data.attraction.effectiveVisitMode === "PEAK" ? "Peak" : "Off-Peak"}).`
+      );
     } else if (payload.operationalStatus) {
       flashSaved(`Status ${attraction.name} diubah menjadi ${payload.operationalStatus}.`);
     }
     void loadDetail();
   }
 
-  async function handleAdvanceQueue(outcome: "COMPLETED" | "MISSED") {
+  async function handleQueueAction(
+    action: "CALL" | "MISSED" | "COMPLETE",
+    entryId?: string
+  ) {
     setIsBusy(true);
     const res = await adminFetch<{ advanceResult: { message: string } }>(
       `/api/admin/attractions/${encodeURIComponent(attractionId)}/queue/advance`,
       {
         method: "POST",
-        body: JSON.stringify({ outcome }),
+        body: JSON.stringify({ action, ...(entryId ? { entryId } : {}) }),
       }
     );
     setIsBusy(false);
     if (!res.ok) {
-      setActionError(res.error || "Gagal memajukan antrean.");
+      setActionError(res.error || "Gagal memperbarui antrean.");
       return;
     }
     flashSaved(res.data?.advanceResult?.message || "Antrean diperbarui.");
@@ -426,27 +440,125 @@ export default function AttractionOperationsPage() {
                 </button>
               ))}
             </div>
+
+            {/* Mode Kunjungan (Super Admin Only: Off-Peak vs Peak) */}
+            <div className="mt-6 border-t border-[#EDF0EA] pt-5">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="text-sm font-extrabold text-[#111B31]">
+                    Mode Kunjungan (Super Admin)
+                  </h4>
+                  <p className="text-xs text-[#778274]">
+                    {attraction.globalVisitMode && attraction.globalVisitMode !== "PER_RIDE"
+                      ? `Override Global aktif: ${attraction.globalVisitMode === "PEAK" ? "Peak" : "Off-Peak"}`
+                      : `Aktif: ${attraction.effectiveVisitMode === "PEAK" ? "Peak" : "Off-Peak"} (${attraction.activeBatchCapacity ?? 15} org / ${attraction.activeBatchDurationMin ?? 60} mnt per batch)`}
+                  </p>
+                </div>
+                <div className="flex gap-1.5">
+                  {(["OFF_PEAK", "PEAK"] as const).map((mode) => (
+                    <button
+                      key={mode}
+                      type="button"
+                      disabled={isBusy || (attraction.visitMode ?? "OFF_PEAK") === mode}
+                      onClick={() => void handleUpdateConfig({ visitMode: mode })}
+                      className={`cursor-pointer rounded-xl px-3.5 py-2 text-xs font-bold disabled:opacity-55 ${
+                        (attraction.visitMode ?? "OFF_PEAK") === mode
+                          ? mode === "PEAK"
+                            ? "bg-[#E07A3F] text-white"
+                            : "bg-[#4D8B45] text-white"
+                          : "bg-[#F5F7F2] text-[#263B29] hover:bg-[#E8EFD9]"
+                      }`}
+                    >
+                      {mode === "PEAK" ? "Peak" : "Off-Peak"}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <form
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  void handleUpdateConfig({
+                    peakBatchCapacity: Number(peakCapInput),
+                    peakBatchDurationMin: Number(peakDurInput),
+                  });
+                }}
+                className="mt-3 grid grid-cols-2 gap-3 sm:grid-cols-3 items-end"
+              >
+                <div>
+                  <label htmlFor="admin-peak-cap" className="block text-xs font-bold text-[#5B6B82]">
+                    Kapasitas Peak (org/batch)
+                  </label>
+                  <input
+                    id="admin-peak-cap"
+                    type="number"
+                    min={1}
+                    max={200}
+                    value={peakCapInput}
+                    onChange={(e) => setPeakCapInput(e.target.value)}
+                    className="mt-1 block w-full rounded-xl border border-[#DCE4D8] px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="admin-peak-dur" className="block text-xs font-bold text-[#5B6B82]">
+                    Durasi Peak (menit/batch)
+                  </label>
+                  <input
+                    id="admin-peak-dur"
+                    type="number"
+                    min={1}
+                    max={240}
+                    value={peakDurInput}
+                    onChange={(e) => setPeakDurInput(e.target.value)}
+                    className="mt-1 block w-full rounded-xl border border-[#DCE4D8] px-3 py-2 text-sm"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={isBusy}
+                  className="col-span-2 sm:col-span-1 cursor-pointer rounded-xl bg-[#263B29] px-3.5 py-2.5 text-xs font-bold text-white disabled:opacity-50"
+                >
+                  Simpan Preset Peak
+                </button>
+              </form>
+            </div>
           </section>
 
           <section className="rounded-2xl border border-[#E4EAE0] bg-white p-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h3 className="font-extrabold">Antrean Saat Ini</h3>
-              <div className="flex gap-1.5">
+              <div>
+                <h3 className="font-extrabold">Antrean Saat Ini</h3>
+                <p className="text-xs text-[#778274]">
+                  Mode {attraction.effectiveVisitMode === "PEAK" ? "Peak" : "Off-Peak"} · maks {attraction.activeBatchCapacity ?? attraction.maxParticipantsCap} org/batch
+                </p>
+              </div>
+              <div className="flex flex-wrap gap-1.5">
                 <button
                   type="button"
-                  disabled={isBusy || detail.queueEntries.length === 0}
-                  onClick={() => void handleAdvanceQueue("COMPLETED")}
+                  disabled={
+                    isBusy ||
+                    detail.queueEntries.filter((e) => e.status === "QUEUED").length === 0
+                  }
+                  onClick={() => void handleQueueAction("CALL")}
                   className="cursor-pointer rounded-lg bg-[#4D8B45] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-45"
                 >
-                  ▶ Panggil / Selesai
+                  ▶ Panggil
                 </button>
                 <button
                   type="button"
                   disabled={isBusy || attraction.calledCount === 0}
-                  onClick={() => void handleAdvanceQueue("MISSED")}
+                  onClick={() => void handleQueueAction("MISSED")}
                   className="cursor-pointer rounded-lg border border-[#DCE4D8] bg-white px-3 py-1.5 text-xs font-bold text-[#9B2C20] disabled:opacity-45"
                 >
                   Missed
+                </button>
+                <button
+                  type="button"
+                  disabled={isBusy || attraction.calledCount === 0}
+                  onClick={() => void handleQueueAction("COMPLETE")}
+                  className="cursor-pointer rounded-lg bg-[#183F2A] px-3 py-1.5 text-xs font-bold text-white disabled:opacity-45"
+                >
+                  Selesai
                 </button>
               </div>
             </div>
@@ -460,7 +572,7 @@ export default function AttractionOperationsPage() {
                 detail.queueEntries.map((entry, idx) => (
                   <div
                     key={entry.id}
-                    className="flex items-center justify-between rounded-xl bg-[#F5F7F2] p-3"
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl bg-[#F5F7F2] p-3"
                   >
                     <div>
                       <p className="text-sm font-bold">
@@ -471,15 +583,37 @@ export default function AttractionOperationsPage() {
                         Posisi #{idx + 1} · {entry.batchCode}
                       </p>
                     </div>
-                    <span
-                      className={`rounded-full px-3 py-1 text-xs font-bold ${
-                        entry.status === "CALLED"
-                          ? "bg-[#4D8B45] text-white"
-                          : "bg-white text-[#4D8B45]"
-                      }`}
-                    >
-                      {entry.status}
-                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {entry.status === "CALLED" && (
+                        <>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleQueueAction("MISSED", entry.id)}
+                            className="cursor-pointer rounded-lg border border-[#DCE4D8] bg-white px-2.5 py-1 text-[11px] font-bold text-[#9B2C20] hover:bg-red-50 disabled:opacity-45"
+                          >
+                            Missed
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isBusy}
+                            onClick={() => void handleQueueAction("COMPLETE", entry.id)}
+                            className="cursor-pointer rounded-lg bg-[#183F2A] px-2.5 py-1 text-[11px] font-bold text-white hover:bg-[#263B29] disabled:opacity-45"
+                          >
+                            Selesai
+                          </button>
+                        </>
+                      )}
+                      <span
+                        className={`rounded-full px-3 py-1 text-xs font-bold ${
+                          entry.status === "CALLED"
+                            ? "bg-[#4D8B45] text-white"
+                            : "bg-white text-[#4D8B45]"
+                        }`}
+                      >
+                        {entry.status}
+                      </span>
+                    </div>
                   </div>
                 ))
               )}

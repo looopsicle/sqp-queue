@@ -24,12 +24,16 @@ import {
 } from "../../lib/prismaDbStore.js";
 import { analyzeWorkerReceiptOcr } from "../../lib/workerOcrService.js";
 import {
+  QueueActionType,
   advanceRideQueueTurn,
   getRideQueueSnapshot,
+  performRideQueueAction,
   setRideOperationalStatus,
 } from "../../lib/workerQueueService.js";
+import { resolveEffectiveRideVisitMode } from "../../lib/superAdminCatalog.js";
 import {
   AttractionId,
+  QrCreationSource,
   RideOperationalStatus,
   WorkerActivityRecord,
   WorkerConfigPayload,
@@ -40,6 +44,33 @@ import {
   clearSimulatedTickets,
   simulateTicketBatch,
 } from "../../lib/ticketSimulatorService.js";
+
+const recentOcrVerifications = new Map<string, number>();
+
+function recordOcrVerification(staffId: string, receiptNumber?: string | null) {
+  const normalized = (receiptNumber || "").trim().toUpperCase();
+  if (!normalized) return;
+  const now = Date.now();
+  if (recentOcrVerifications.size > 500) {
+    for (const [k, exp] of recentOcrVerifications.entries()) {
+      if (exp <= now) recentOcrVerifications.delete(k);
+    }
+  }
+  recentOcrVerifications.set(`${staffId}:${normalized}`, now + 10 * 60 * 1000);
+}
+
+function consumeOcrVerification(staffId: string, receiptNumber?: string | null): boolean {
+  const normalized = (receiptNumber || "").trim().toUpperCase();
+  if (!normalized) return false;
+  const key = `${staffId}:${normalized}`;
+  const exp = recentOcrVerifications.get(key);
+  if (!exp || exp <= Date.now()) {
+    recentOcrVerifications.delete(key);
+    return false;
+  }
+  recentOcrVerifications.delete(key);
+  return true;
+}
 import {
   getParkTicketingSettings,
   getParkWeatherSettings,
@@ -96,9 +127,10 @@ router.get("/config", async (req: AuthenticatedRequest, res: Response) => {
     });
     const meta = RIDE_METADATA[attrId];
     const capCfg = resolveParticipantCapConfig(attrId, rideCfg ?? undefined);
-    const [policy, weather] = await Promise.all([
+    const [policy, weather, visitMode] = await Promise.all([
       getParkTicketingSettings(),
       getParkWeatherSettings(),
+      resolveEffectiveRideVisitMode(attrId),
     ]);
     const now = new Date();
     const expiry = computeSameDayExpiryWib(now);
@@ -127,6 +159,14 @@ router.get("/config", async (req: AuthenticatedRequest, res: Response) => {
       timeBasedTicketingEnabled: policy.timeBasedTicketingEnabled,
       adventureRopesRainSuspended: weather.adventureRopesRainSuspended,
       geminiAvailable: Boolean((process.env.GEMINI_API_KEY || "").trim()),
+      effectiveVisitMode: visitMode.effectiveVisitMode,
+      globalVisitMode: visitMode.globalMode,
+      activeBatchCapacity: visitMode.activeBatchCapacity,
+      activeBatchDurationMin: visitMode.activeBatchDurationMin,
+      peakBatchCapacity: visitMode.peakBatchCapacity,
+      peakBatchDurationMin: visitMode.peakBatchDurationMin,
+      offPeakBatchCapacity: visitMode.offPeakBatchCapacity,
+      offPeakBatchDurationMin: visitMode.offPeakBatchDurationMin,
     };
 
     return res.status(200).json(payload);
@@ -226,6 +266,10 @@ router.post(
         clientConfidence: body.clientConfidence,
       });
 
+      if (result.orderNumber) {
+        recordOcrVerification(staff.id, result.orderNumber);
+      }
+
       return res.status(200).json(result);
     } catch (err) {
       console.error("POST /api/worker/ocr failed:", err);
@@ -264,6 +308,7 @@ router.post(
         adultCount?: number;
         childCount?: number;
         bundlingName?: string;
+        creationSource?: string;
         targetOrigin?: string;
       };
 
@@ -271,12 +316,20 @@ router.post(
         return;
       }
 
+      const resolvedCreationSource: QrCreationSource = body.bundlingName?.trim()
+        ? "BUNDLING_MANUAL"
+        : body.creationSource === "POS_OCR" &&
+            consumeOcrVerification(staff.id, body.posReceiptNumber)
+          ? "POS_OCR"
+          : "POS_MANUAL";
+
       const result = await createWorkerQrTicket({
         posReceiptNumber: body.posReceiptNumber,
         attractionId: staff.assignedAttractionId,
         adultCount: body.adultCount ?? 0,
         childCount: body.childCount ?? 0,
         bundlingName: body.bundlingName,
+        creationSource: resolvedCreationSource,
         issuedByWorker: staff.username,
         staffAccountId: staff.id,
       });
@@ -685,14 +738,26 @@ router.post(
     try {
       const staff = req.staff!;
       const body = (req.body ?? {}) as {
+        action?: QueueActionType;
+        entryId?: string;
         outcome?: "COMPLETED" | "MISSED";
       };
 
-      const adv = await advanceRideQueueTurn({
-        attractionId: staff.assignedAttractionId,
-        outcome: body.outcome === "MISSED" ? "MISSED" : "COMPLETED",
-        staffAccountId: staff.id,
-      });
+      const adv =
+        body.action === "CALL" ||
+        body.action === "MISSED" ||
+        body.action === "COMPLETE"
+          ? await performRideQueueAction({
+              attractionId: staff.assignedAttractionId,
+              action: body.action,
+              entryId: body.entryId,
+              staffAccountId: staff.id,
+            })
+          : await advanceRideQueueTurn({
+              attractionId: staff.assignedAttractionId,
+              outcome: body.outcome === "MISSED" ? "MISSED" : "COMPLETED",
+              staffAccountId: staff.id,
+            });
 
       const snapshot = await getRideQueueSnapshot(staff.assignedAttractionId);
       return res.status(200).json({

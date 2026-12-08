@@ -1,11 +1,6 @@
-import type { NextConfig } from "next";
-
-const apiTarget =
-  process.env.API_INTERNAL_URL ||
-  process.env.NEXT_PUBLIC_API_URL ||
-  "http://localhost:4000";
-
-const nextConfig: NextConfig = {
+/** @type {import('next').NextConfig} */
+const nextConfig = {
+  output: "standalone",
   allowedDevOrigins: [
     "*.trycloudflare.com",
     "*.lhr.life",
@@ -31,14 +26,6 @@ const nextConfig: NextConfig = {
         as: "*.css",
       },
     },
-  },
-  async rewrites() {
-    return [
-      {
-        source: "/api/:path*",
-        destination: `${apiTarget.replace(/\/$/, "")}/api/:path*`,
-      },
-    ];
   },
 };
 

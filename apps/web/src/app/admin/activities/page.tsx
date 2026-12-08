@@ -4,9 +4,13 @@ import { useCallback, useEffect, useState } from "react";
 import {
   AdminActivitiesResponse,
   AdminAttractionSummary,
+  QrCreationSource,
   adminFetch,
+  downloadCsvFile,
+  formatCreationSourceMeta,
   formatTimeWib,
 } from "../../../lib/adminApi";
+import { isAttractionVisible } from "../../../lib/featureFlags";
 
 const DUMMY_OPERATIONAL_ROWS = [
   {
@@ -117,7 +121,10 @@ export default function ActivitiesPage() {
   }, [attractionFilter, categoryFilter, searchQ]);
 
   useEffect(() => {
-    void loadAttractions();
+    const t = window.setTimeout(() => {
+      void loadAttractions();
+    }, 0);
+    return () => window.clearTimeout(t);
   }, [loadAttractions]);
 
   useEffect(() => {
@@ -131,12 +138,15 @@ export default function ActivitiesPage() {
 
   const operationalList =
     dataMode === "dummy"
-      ? DUMMY_OPERATIONAL_ROWS
+      ? DUMMY_OPERATIONAL_ROWS.filter((r) =>
+          r.attractionName === "Wall Climbing" ? isAttractionVisible("wall-climbing") : true
+        )
       : (data?.operationalLogs ?? []).map((l) => ({
           id: l.id,
           createdAt: formatTimeWib(l.createdAt),
           staffName: l.staffName,
-          categoryLabel: l.category,
+          categoryLabel: l.category === "STAFF_SIGNOUT" ? "Sign Out Petugas" : l.category,
+          rawCategory: l.category,
           attractionName: l.attractionName,
           detail: l.detail,
           statusBadge: l.statusBadge,
@@ -144,13 +154,19 @@ export default function ActivitiesPage() {
 
   const ticketList =
     dataMode === "dummy"
-      ? DUMMY_TICKET_ROWS
+      ? DUMMY_TICKET_ROWS.map((r) => ({
+          ...r,
+          bundlingName: null as string | null,
+          creationSource: "POS_OCR" as QrCreationSource,
+        }))
       : (data?.ticketInputLogs ?? []).map((t) => ({
           id: t.id,
           createdAt: formatTimeWib(t.createdAt),
           staffName: t.staffName,
           activityLabel: t.activityLabel,
           attractionName: t.attractionName,
+          bundlingName: t.bundlingName ?? null,
+          creationSource: t.creationSource,
           detail: t.detail,
           statusBadge: t.statusBadge,
         }));
@@ -160,17 +176,67 @@ export default function ActivitiesPage() {
   const safePage = Math.min(page, totalPages);
   const pagedRows = currentList.slice((safePage - 1) * pageSize, safePage * pageSize);
 
+  function handleExportCsv() {
+    const stamp = new Date().toISOString().slice(0, 10);
+    if (activeTab === "operational") {
+      downloadCsvFile(
+        `sqp-aktivitas-operasional-${stamp}.csv`,
+        ["Waktu", "Petugas", "Aktivitas", "Wahana", "Detail", "Status"],
+        operationalList.map((row) => [
+          row.createdAt,
+          row.staffName,
+          row.categoryLabel,
+          row.attractionName,
+          row.detail,
+          row.statusBadge,
+        ])
+      );
+      return;
+    }
+    downloadCsvFile(
+      `sqp-riwayat-input-tiket-${stamp}.csv`,
+      [
+        "Waktu",
+        "Petugas",
+        "Aktivitas",
+        "Wahana",
+        "Sumber Input",
+        "Bundling",
+        "Detail",
+        "Status",
+      ],
+      ticketList.map((row) => [
+        row.createdAt,
+        row.staffName,
+        row.activityLabel,
+        row.attractionName,
+        row.creationSource ? formatCreationSourceMeta(row.creationSource).label : "",
+        row.bundlingName ?? "",
+        row.detail,
+        row.statusBadge,
+      ])
+    );
+  }
+
   return (
     <div className="space-y-6">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-3xl font-extrabold text-[#111B31]">Aktivitas Petugas</h1>
           <p className="mt-1 text-sm text-[#5B6B82]">
-            Riwayat aktivitas operasional petugas dan input tiket seluruh wahana.
+            Riwayat aktivitas operasional petugas, alasan sign out, dan input tiket / bundling.
           </p>
         </div>
 
-        <div className="flex items-center rounded-xl border border-[#DCE4D8] bg-white p-1 text-xs font-bold">
+        <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            onClick={handleExportCsv}
+            className="cursor-pointer rounded-xl bg-[#4D8B45] px-4 py-2 text-xs font-bold text-white hover:bg-[#3F783B]"
+          >
+            Export CSV
+          </button>
+          <div className="flex items-center rounded-xl border border-[#DCE4D8] bg-white p-1 text-xs font-bold">
           <button
             type="button"
             onClick={() => {
@@ -195,6 +261,7 @@ export default function ActivitiesPage() {
           >
             Simulasi
           </button>
+          </div>
         </div>
       </div>
 
@@ -300,6 +367,7 @@ export default function ActivitiesPage() {
             <option value="TICKET_EDITED">Mengubah Data Tiket</option>
             <option value="QUEUE_STATUS">Mengubah Status Antrean</option>
             <option value="BATCH_EVENT">Memanggil / Menutup Antrean</option>
+            <option value="STAFF_SIGNOUT">Sign Out Petugas (Alasan)</option>
             <option value="INCIDENT">Laporan Kendala</option>
           </select>
         </div>
@@ -350,7 +418,15 @@ export default function ActivitiesPage() {
                       {row.staffName}
                     </td>
                     <td data-label="Aktivitas" className="p-3 font-semibold text-[#33445E]">
-                      {row.categoryLabel}
+                      <span
+                        className={
+                          "rawCategory" in row && row.rawCategory === "STAFF_SIGNOUT"
+                            ? "inline-block rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900"
+                            : ""
+                        }
+                      >
+                        {row.categoryLabel}
+                      </span>
                     </td>
                     <td data-label="Wahana" className="p-3 text-[#33445E]">
                       {row.attractionName}
@@ -381,6 +457,20 @@ export default function ActivitiesPage() {
                       {row.attractionName}
                     </td>
                     <td data-label="Detail" className="p-3 text-[#5B6B82]">
+                      {row.creationSource && (
+                        <span
+                          className={`mr-2 inline-block rounded-full px-2 py-0.5 text-[11px] font-bold ${
+                            formatCreationSourceMeta(row.creationSource).badgeClass
+                          }`}
+                        >
+                          {formatCreationSourceMeta(row.creationSource).label}
+                        </span>
+                      )}
+                      {row.bundlingName && (
+                        <span className="mr-2 inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[11px] font-bold text-amber-900">
+                          Bundling: {row.bundlingName}
+                        </span>
+                      )}
                       {row.detail}
                     </td>
                     <td data-label="Status" className="p-3">

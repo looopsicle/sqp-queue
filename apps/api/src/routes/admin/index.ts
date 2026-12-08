@@ -1,6 +1,7 @@
 import { Router, Request, Response } from "express";
 import authRouter from "./auth.routes.js";
 import { prisma } from "../../lib/prisma.js";
+import { isAttractionVisible } from "../../lib/featureFlags.js";
 import {
   AdminAuthenticatedRequest,
   requireAdminAuth,
@@ -19,9 +20,14 @@ import {
 } from "../../lib/workerRules.js";
 import {
   AttractionProfileItem,
+  GlobalVisitMode,
+  VisitMode,
   createCustomAttraction,
   deleteCustomAttraction,
   getAttractionCatalog,
+  getParkVisitModeSettings,
+  resolveEffectiveRideVisitMode,
+  setParkVisitModeSettings,
   upsertAttractionProfile,
 } from "../../lib/superAdminCatalog.js";
 import {
@@ -39,8 +45,10 @@ import {
   listWorkerQrTicketsWithPng,
 } from "../../lib/prismaDbStore.js";
 import {
+  QueueActionType,
   advanceRideQueueTurn,
   getRideQueueSnapshot,
+  performRideQueueAction,
   setRideOperationalStatus,
 } from "../../lib/workerQueueService.js";
 import {
@@ -213,6 +221,11 @@ async function buildAttractionSummary(
           ? "Hampir penuh"
           : "Normal";
 
+  const visitModeInfo = await resolveEffectiveRideVisitMode(
+    attrId,
+    profileOverride
+  );
+
   return {
     id: attrId,
     name,
@@ -227,6 +240,15 @@ async function buildAttractionSummary(
     closeTime,
     imageUrl,
     isCore,
+    visitMode: visitModeInfo.rideVisitMode,
+    globalVisitMode: visitModeInfo.globalMode,
+    effectiveVisitMode: visitModeInfo.effectiveVisitMode,
+    activeBatchCapacity: visitModeInfo.activeBatchCapacity,
+    activeBatchDurationMin: visitModeInfo.activeBatchDurationMin,
+    peakBatchCapacity: visitModeInfo.peakBatchCapacity,
+    peakBatchDurationMin: visitModeInfo.peakBatchDurationMin,
+    offPeakBatchCapacity: visitModeInfo.offPeakBatchCapacity,
+    offPeakBatchDurationMin: visitModeInfo.offPeakBatchDurationMin,
     capMode: capCfg.capMode,
     activeBatchCode: snapshot.activeBatchCode,
     nextBatchCode: snapshot.nextBatchCode,
@@ -363,7 +385,7 @@ async function buildReportsData(query: Request["query"]) {
     ]);
 
   const breakdownByAttraction = catalog
-    .filter((a) => !attractionFilter || a.id === attractionFilter)
+    .filter((a) => isAttractionVisible(a.id) && (!attractionFilter || a.id === attractionFilter))
     .map((a) => {
       const qrs = allQrs.filter((item) => item.attractionId === a.id);
       const freePasses = allFreePasses.filter((item) => item.attractionId === a.id);
@@ -429,7 +451,8 @@ router.get("/dashboard", async (req: AdminAuthenticatedRequest, res: Response) =
     const origin = resolveRequestOrigin(req);
     const bounds = getWibDayBoundsUtc();
     const now = new Date();
-    const catalog = await getAttractionCatalog();
+    const fullCatalog = await getAttractionCatalog();
+    const catalog = fullCatalog.filter((c) => isAttractionVisible(c.id));
 
     const [
       attractions,
@@ -441,6 +464,7 @@ router.get("/dashboard", async (req: AdminAuthenticatedRequest, res: Response) =
       pendingIncidents,
       activeGuestSessions,
       recentLogs,
+      unreadSignOutLogs,
       todayQueueEntries,
       policySettings,
       weatherSettings,
@@ -481,6 +505,12 @@ router.get("/dashboard", async (req: AdminAuthenticatedRequest, res: Response) =
         orderBy: { createdAt: "desc" },
         take: 10,
       }),
+      prisma.workerActivityLog.findMany({
+        where: { category: "STAFF_SIGNOUT", statusBadge: "UNREAD" },
+        include: { staffAccount: { select: { username: true, fullName: true } } },
+        orderBy: { createdAt: "desc" },
+        take: 10,
+      }),
       prisma.workerQueueEntry.findMany({
         where: { createdAt: { gte: bounds.start, lt: bounds.end } },
         select: { attractionId: true, createdAt: true },
@@ -511,6 +541,10 @@ router.get("/dashboard", async (req: AdminAuthenticatedRequest, res: Response) =
           )
         : 0;
 
+    const [visitModePolicy, policySettingsFinal] = await Promise.all([
+      getParkVisitModeSettings(),
+      Promise.resolve(policySettings),
+    ]);
     return res.status(200).json({
       stats: {
         ticketsToday: qrToday + wcToday,
@@ -525,14 +559,28 @@ router.get("/dashboard", async (req: AdminAuthenticatedRequest, res: Response) =
       },
       hourlyTrend,
       hasLiveTrendData: todayQueueEntries.length > 0,
-      ticketingPolicy: formatTicketingPolicy(policySettings),
+      ticketingPolicy: formatTicketingPolicy(policySettingsFinal),
       weatherPolicy: weatherSettings,
+      visitModePolicy,
       attractions,
+      unreadSignOutAlerts: unreadSignOutLogs.map((l) => ({
+        id: l.id,
+        staffName: l.staffAccount?.fullName || l.staffAccount?.username || "Petugas",
+        staffUsername: l.staffAccount?.username || "petugas",
+        attractionId: l.attractionId,
+        attractionName:
+          fullCatalog.find((c) => c.id === l.attractionId)?.name ??
+          (isValidAttractionId(l.attractionId)
+            ? ATTRACTION_META[l.attractionId].name
+            : l.attractionId),
+        summary: l.summary,
+        createdAt: l.createdAt.toISOString(),
+      })),
       recentActivities: recentLogs.map((l) => ({
         id: l.id,
         attractionId: l.attractionId,
         attractionName:
-          catalog.find((c) => c.id === l.attractionId)?.name ??
+          fullCatalog.find((c) => c.id === l.attractionId)?.name ??
           (isValidAttractionId(l.attractionId)
             ? ATTRACTION_META[l.attractionId].name
             : l.attractionId),
@@ -554,7 +602,9 @@ router.get("/dashboard", async (req: AdminAuthenticatedRequest, res: Response) =
 router.get("/attractions", async (req: AdminAuthenticatedRequest, res: Response) => {
   try {
     const origin = resolveRequestOrigin(req);
-    const catalog = await getAttractionCatalog();
+    const catalog = (await getAttractionCatalog()).filter((item) =>
+      isAttractionVisible(item.id)
+    );
     const attractions = await Promise.all(
       catalog.map((item) => buildAttractionSummary(item.id, origin, item))
     );
@@ -794,7 +844,33 @@ router.patch(
       const body = (req.body ?? {}) as {
         operationalStatus?: string;
         maxParticipantsCap?: number;
+        visitMode?: VisitMode;
+        peakBatchCapacity?: number;
+        peakBatchDurationMin?: number;
+        offPeakBatchCapacity?: number;
+        offPeakBatchDurationMin?: number;
       };
+
+      const visitModeUpdate =
+        body.visitMode === "PEAK" || body.visitMode === "OFF_PEAK"
+          ? body.visitMode
+          : undefined;
+      const peakCapUpdate =
+        body.peakBatchCapacity !== undefined
+          ? Math.min(200, Math.max(1, Math.round(Number(body.peakBatchCapacity))))
+          : undefined;
+      const peakDurUpdate =
+        body.peakBatchDurationMin !== undefined
+          ? Math.min(240, Math.max(1, Math.round(Number(body.peakBatchDurationMin))))
+          : undefined;
+      const offPeakCapUpdate =
+        body.offPeakBatchCapacity !== undefined
+          ? Math.min(5000, Math.max(1, Math.round(Number(body.offPeakBatchCapacity))))
+          : undefined;
+      const offPeakDurUpdate =
+        body.offPeakBatchDurationMin !== undefined
+          ? Math.min(240, Math.max(1, Math.round(Number(body.offPeakBatchDurationMin))))
+          : undefined;
 
       if (!isValidAttractionId(rawId)) {
         const catalog = await getAttractionCatalog();
@@ -822,11 +898,18 @@ router.patch(
           Number.isFinite(body.maxParticipantsCap) &&
           body.maxParticipantsCap > 0
             ? Math.round(body.maxParticipantsCap)
-            : undefined;
+            : offPeakCapUpdate;
 
         const updatedProfile = await upsertAttractionProfile(
           rawId,
-          { operationalStatus: nextStatus, capacity: nextCap },
+          {
+            operationalStatus: nextStatus,
+            capacity: nextCap,
+            sessionDurationMin: offPeakDurUpdate,
+            visitMode: visitModeUpdate,
+            peakBatchCapacity: peakCapUpdate,
+            peakBatchDurationMin: peakDurUpdate,
+          },
           admin.id
         );
 
@@ -908,6 +991,36 @@ router.patch(
         });
       }
 
+      if (
+        visitModeUpdate !== undefined ||
+        peakCapUpdate !== undefined ||
+        peakDurUpdate !== undefined ||
+        offPeakCapUpdate !== undefined ||
+        offPeakDurUpdate !== undefined
+      ) {
+        await upsertAttractionProfile(
+          rawId,
+          {
+            visitMode: visitModeUpdate,
+            peakBatchCapacity: peakCapUpdate,
+            peakBatchDurationMin: peakDurUpdate,
+            capacity: offPeakCapUpdate,
+            sessionDurationMin: offPeakDurUpdate,
+          },
+          admin.id
+        );
+        await prisma.workerActivityLog.create({
+          data: {
+            attractionId: rawId,
+            staffAccountId: admin.id,
+            category: "QUEUE_STATUS",
+            referenceCode: rawId,
+            summary: `Superadmin memperbarui Mode Kunjungan ${RIDE_METADATA[rawId].displayName} (${visitModeUpdate ?? "updated"})`,
+            statusBadge: visitModeUpdate ?? "VISIT_MODE",
+          },
+        });
+      }
+
       const attraction = await buildAttractionSummary(
         rawId,
         resolveRequestOrigin(req)
@@ -926,21 +1039,77 @@ router.post(
   "/attractions/:attractionId/queue/advance",
   async (req: AdminAuthenticatedRequest, res: Response) => {
     try {
-      const rawId = String(req.params.attractionId || "");
-      if (!isValidAttractionId(rawId)) {
+      const rawId = String(req.params.attractionId || "").trim();
+      const catalog = await getAttractionCatalog();
+      const known = isValidAttractionId(rawId) || catalog.some((c) => c.id === rawId);
+      if (!known) {
         return res.status(404).json({ error: "Atraksi tidak ditemukan." });
       }
-      const body = (req.body ?? {}) as { outcome?: "COMPLETED" | "MISSED" };
-      const advanceResult = await advanceRideQueueTurn({
-        attractionId: rawId,
-        outcome: body.outcome === "MISSED" ? "MISSED" : "COMPLETED",
-        staffAccountId: req.admin!.id,
-      });
-      const snapshot = await getRideQueueSnapshot(rawId);
+      const body = (req.body ?? {}) as {
+        action?: QueueActionType;
+        entryId?: string;
+        outcome?: "COMPLETED" | "MISSED";
+      };
+      const advanceResult =
+        body.action === "CALL" ||
+        body.action === "MISSED" ||
+        body.action === "COMPLETE"
+          ? await performRideQueueAction({
+              attractionId: rawId,
+              action: body.action,
+              entryId: body.entryId,
+              staffAccountId: req.admin!.id,
+            })
+          : await advanceRideQueueTurn({
+              attractionId: rawId as Parameters<typeof advanceRideQueueTurn>[0]["attractionId"],
+              outcome: body.outcome === "MISSED" ? "MISSED" : "COMPLETED",
+              staffAccountId: req.admin!.id,
+            });
+      const snapshot = await getRideQueueSnapshot(
+        rawId as Parameters<typeof getRideQueueSnapshot>[0]
+      );
       return res.status(200).json({ advanceResult, snapshot });
     } catch (err) {
       console.error("POST /api/admin/attractions/:id/queue/advance failed:", err);
       return res.status(500).json({ error: "Gagal memajukan antrean." });
+    }
+  }
+);
+
+router.patch(
+  "/settings/visit-mode",
+  async (req: AdminAuthenticatedRequest, res: Response) => {
+    try {
+      const body = (req.body ?? {}) as { globalMode?: string };
+      if (
+        body.globalMode !== "PER_RIDE" &&
+        body.globalMode !== "PEAK" &&
+        body.globalMode !== "OFF_PEAK"
+      ) {
+        return res.status(400).json({
+          error: "globalMode harus PER_RIDE, PEAK, atau OFF_PEAK.",
+        });
+      }
+      const visitModePolicy = await setParkVisitModeSettings(
+        { globalMode: body.globalMode as GlobalVisitMode },
+        req.admin!.id
+      );
+      await prisma.workerActivityLog.create({
+        data: {
+          attractionId: "sqp-express",
+          staffAccountId: req.admin!.id,
+          category: "QUEUE_STATUS",
+          referenceCode: "VISIT_MODE",
+          summary: `Superadmin mengubah Mode Kunjungan Global menjadi ${body.globalMode}`,
+          statusBadge: body.globalMode,
+        },
+      });
+      return res.status(200).json({ ok: true, visitModePolicy });
+    } catch (err) {
+      console.error("PATCH /api/admin/settings/visit-mode failed:", err);
+      return res
+        .status(500)
+        .json({ error: "Gagal mengubah mode kunjungan global." });
     }
   }
 );
@@ -1049,12 +1218,27 @@ router.get("/tickets", async (req: AdminAuthenticatedRequest, res: Response) => 
       getParkTicketingSettings(),
     ]);
 
+    const qrBundlingByClaim = new Map<string, string | null>();
+    const qrBundlingByReceipt = new Map<string, string | null>();
+    const qrSourceByClaim = new Map<string, string>();
+    const qrSourceByReceipt = new Map<string, string>();
+    for (const qt of qrTickets) {
+      qrSourceByClaim.set(qt.claimCode, qt.creationSource);
+      qrSourceByReceipt.set(qt.posReceiptNumber, qt.creationSource);
+      if (qt.bundlingName) {
+        qrBundlingByClaim.set(qt.claimCode, qt.bundlingName);
+        qrBundlingByReceipt.set(qt.posReceiptNumber, qt.bundlingName);
+      }
+    }
+
     return res.status(200).json({
       ticketingPolicy: formatTicketingPolicy(policySettings),
       qrTickets: qrTickets.map((qt) => ({
         id: qt.id,
         claimCode: qt.claimCode,
         posReceiptNumber: qt.posReceiptNumber,
+        bundlingName: qt.bundlingName ?? null,
+        creationSource: qt.creationSource,
         attractionId: qt.attractionId,
         attractionName: qt.attractionName,
         adultCount: qt.adultCount,
@@ -1069,6 +1253,14 @@ router.get("/tickets", async (req: AdminAuthenticatedRequest, res: Response) => 
         id: vt.id,
         receiptId: vt.receiptId,
         claimCode: vt.claimCode,
+        bundlingName:
+          (vt.claimCode ? qrBundlingByClaim.get(vt.claimCode) : null) ??
+          qrBundlingByReceipt.get(vt.receiptId) ??
+          null,
+        creationSource:
+          (vt.claimCode ? qrSourceByClaim.get(vt.claimCode) : null) ??
+          qrSourceByReceipt.get(vt.receiptId) ??
+          undefined,
         attractionId: vt.attractionId,
         attractionName: vt.attractionName,
         holderName: vt.holderName,
@@ -1092,6 +1284,7 @@ router.post("/tickets", async (req: AdminAuthenticatedRequest, res: Response) =>
       holderName?: string;
       orderNumber?: string;
       orderRef?: string;
+      bundlingName?: string;
       attractionId?: string;
       quantity?: number;
       validDate?: string;
@@ -1105,18 +1298,21 @@ router.post("/tickets", async (req: AdminAuthenticatedRequest, res: Response) =>
     }
 
     const orderNumber = (body.orderNumber || "").trim().toUpperCase();
+    const bundlingName = (body.bundlingName || "").trim();
     const holderName = (body.holderName || "").trim() || "Visitor Manual";
     const quantity = Math.max(1, Math.floor(Number(body.quantity) || 1));
 
-    if (!orderNumber) {
+    if (!orderNumber && (!isQrCapableAttraction(attractionId) || !bundlingName)) {
       return res
         .status(400)
-        .json({ error: "Nomor tiket / Order Number wajib diisi." });
+        .json({ error: "Nomor tiket / Order Number wajib diisi (atau isi Nama Bundling)." });
     }
 
     if (isQrCapableAttraction(attractionId)) {
       const result = await createWorkerQrTicket({
         posReceiptNumber: orderNumber,
+        bundlingName: bundlingName || undefined,
+        creationSource: bundlingName ? "BUNDLING_MANUAL" : "ADMIN_MANUAL",
         attractionId,
         adultCount: quantity,
         childCount: 0,
@@ -1640,6 +1836,7 @@ router.get("/accounts", async (_req: AdminAuthenticatedRequest, res: Response) =
             employeeCode: true,
             assignedAttractionId: true,
             isActive: true,
+            mustChangePassword: true,
           },
         }),
       ]);
@@ -1715,11 +1912,42 @@ router.get(
   async (req: AdminAuthenticatedRequest, res: Response) => {
     try {
       const data = await buildReportsData(req.query);
+      const qrRecords = await prisma.workerQrTicket.findMany({
+        select: {
+          posReceiptNumber: true,
+          claimCode: true,
+          bundlingName: true,
+          creationSource: true,
+        },
+        orderBy: { createdAt: "desc" },
+        take: 500,
+      });
+      const bundlingLookup = new Map<string, string>();
+      const sourceLookup = new Map<string, string>();
+      const formatSourceCsv = (src: string) => {
+        if (src === "POS_OCR") return "Struk POS (OCR)";
+        if (src === "BUNDLING_MANUAL") return "Manual Bundling";
+        if (src === "ADMIN_MANUAL") return "Manual Superadmin";
+        return "Input Manual POS";
+      };
+      for (const q of qrRecords) {
+        const formattedSrc = formatSourceCsv(q.creationSource);
+        sourceLookup.set(q.posReceiptNumber, formattedSrc);
+        sourceLookup.set(`REF-${q.posReceiptNumber}`, formattedSrc);
+        sourceLookup.set(q.claimCode, formattedSrc);
+        if (q.bundlingName) {
+          bundlingLookup.set(q.posReceiptNumber, q.bundlingName);
+          bundlingLookup.set(`REF-${q.posReceiptNumber}`, q.bundlingName);
+          bundlingLookup.set(q.claimCode, q.bundlingName);
+        }
+      }
       const header = [
         "Waktu (ISO)",
         "Atraksi",
         "Kategori",
         "Referensi",
+        "Sumber Input",
+        "Bundling",
         "Status",
         "Petugas",
         "Ringkasan",
@@ -1730,6 +1958,8 @@ router.get(
           l.attractionName,
           l.category,
           l.referenceCode,
+          sourceLookup.get(l.referenceCode) || "",
+          bundlingLookup.get(l.referenceCode) || "",
           l.statusBadge,
           l.staffUsername,
           l.summary,
@@ -1846,8 +2076,12 @@ router.get("/activities", async (req: AdminAuthenticatedRequest, res: Response) 
         staffName: qr.issuedByWorker || "Petugas",
         attractionId: qr.attractionId,
         attractionName: nameMap.get(qr.attractionId) || qr.attractionId,
-        activityLabel: "Membuat QR POS",
-        detail: `${qr.totalParticipants} Tiket · ${qr.posReceiptNumber}`,
+        bundlingName: qr.bundlingName ?? null,
+        creationSource: qr.creationSource,
+        activityLabel: qr.bundlingName ? "Membuat QR Bundling" : "Membuat QR POS",
+        detail: qr.bundlingName
+          ? `Bundling: ${qr.bundlingName} · ${qr.totalParticipants} Tiket · ${qr.posReceiptNumber}`
+          : `${qr.totalParticipants} Tiket · ${qr.posReceiptNumber}`,
         statusBadge: qr.status,
       })),
       ...recentFreePasses.map((t) => ({
@@ -1856,6 +2090,7 @@ router.get("/activities", async (req: AdminAuthenticatedRequest, res: Response) 
         staffName: t.holderName || "Pengunjung",
         attractionId: t.attractionId,
         attractionName: nameMap.get(t.attractionId) || t.attractionId,
+        bundlingName: null,
         activityLabel: "Menginput data tiket",
         detail: `${t.membersLabel || "1 Tiket"} · ${t.receiptId}`,
         statusBadge: t.queueStatus.toUpperCase(),
@@ -1913,6 +2148,7 @@ router.get("/staff", async (req: AdminAuthenticatedRequest, res: Response) => {
         employeeCode: true,
         assignedAttractionId: true,
         isActive: true,
+        mustChangePassword: true,
         createdAt: true,
       },
     });
@@ -1986,6 +2222,7 @@ router.post("/staff", async (req: AdminAuthenticatedRequest, res: Response) => {
         passwordHash: hashPassword(password),
         assignedAttractionId,
         isActive,
+        mustChangePassword: true,
       },
       select: {
         id: true,
@@ -1995,6 +2232,7 @@ router.post("/staff", async (req: AdminAuthenticatedRequest, res: Response) => {
         employeeCode: true,
         assignedAttractionId: true,
         isActive: true,
+        mustChangePassword: true,
         createdAt: true,
       },
     });
@@ -2047,6 +2285,7 @@ router.patch("/staff/:staffId", async (req: AdminAuthenticatedRequest, res: Resp
       password?: string;
       assignedAttractionId?: string;
       isActive?: boolean;
+      mustChangePassword?: boolean;
     };
 
     const fullName = (body.fullName ?? existing.fullName).trim();
@@ -2054,6 +2293,12 @@ router.patch("/staff/:staffId", async (req: AdminAuthenticatedRequest, res: Resp
     const assignedAttractionId = (body.assignedAttractionId ?? existing.assignedAttractionId).trim();
     const isActive = typeof body.isActive === "boolean" ? body.isActive : existing.isActive;
     const password = (body.password || "").trim();
+    const nextMustChangePassword =
+      typeof body.mustChangePassword === "boolean"
+        ? body.mustChangePassword
+        : password
+          ? true
+          : undefined;
 
     if (!fullName || !email || !email.includes("@") || !assignedAttractionId) {
       return res.status(400).json({ error: "Nama lengkap, email valid, dan wahana wajib diisi." });
@@ -2079,6 +2324,9 @@ router.patch("/staff/:staffId", async (req: AdminAuthenticatedRequest, res: Resp
         email,
         assignedAttractionId,
         isActive,
+        ...(typeof nextMustChangePassword === "boolean"
+          ? { mustChangePassword: nextMustChangePassword }
+          : {}),
         ...(password ? { passwordHash: hashPassword(password) } : {}),
       },
       select: {
@@ -2089,6 +2337,7 @@ router.patch("/staff/:staffId", async (req: AdminAuthenticatedRequest, res: Resp
         employeeCode: true,
         assignedAttractionId: true,
         isActive: true,
+        mustChangePassword: true,
         createdAt: true,
       },
     });
@@ -2157,5 +2406,76 @@ router.delete("/staff/:staffId", async (req: AdminAuthenticatedRequest, res: Res
     return res.status(500).json({ error: "Gagal menghapus akun petugas." });
   }
 });
+
+// 9. Worker Sign-Out Reason Alerts for Super Admin
+router.get("/alerts/signouts", async (_req: AdminAuthenticatedRequest, res: Response) => {
+  try {
+    const catalog = await getAttractionCatalog();
+    const nameMap = new Map(catalog.map((c) => [c.id, c.name]));
+
+    const logs = await prisma.workerActivityLog.findMany({
+      where: { category: "STAFF_SIGNOUT", statusBadge: "UNREAD" },
+      include: { staffAccount: { select: { username: true, fullName: true } } },
+      orderBy: { createdAt: "desc" },
+      take: 20,
+    });
+
+    return res.status(200).json({
+      alerts: logs.map((l) => ({
+        id: l.id,
+        staffName: l.staffAccount?.fullName || l.staffAccount?.username || "Petugas",
+        staffUsername: l.staffAccount?.username || "petugas",
+        attractionId: l.attractionId,
+        attractionName:
+          nameMap.get(l.attractionId) ||
+          (isValidAttractionId(l.attractionId)
+            ? ATTRACTION_META[l.attractionId].name
+            : l.attractionId),
+        summary: l.summary,
+        createdAt: l.createdAt.toISOString(),
+      })),
+    });
+  } catch (err) {
+    console.error("GET /api/admin/alerts/signouts failed:", err);
+    return res.status(500).json({ error: "Gagal memuat notifikasi sign out petugas." });
+  }
+});
+
+router.patch(
+  "/alerts/signouts/:id/ack",
+  async (req: AdminAuthenticatedRequest, res: Response) => {
+    try {
+      const id = String(req.params.id || "").trim();
+      const existing = await prisma.workerActivityLog.findUnique({ where: { id } });
+      if (!existing || existing.category !== "STAFF_SIGNOUT") {
+        return res.status(404).json({ error: "Notifikasi sign out tidak ditemukan." });
+      }
+      await prisma.workerActivityLog.update({
+        where: { id },
+        data: { statusBadge: "READ" },
+      });
+      return res.status(200).json({ ok: true, id });
+    } catch (err) {
+      console.error("PATCH /api/admin/alerts/signouts/:id/ack failed:", err);
+      return res.status(500).json({ error: "Gagal menandai notifikasi sign out." });
+    }
+  }
+);
+
+router.post(
+  "/alerts/signouts/ack-all",
+  async (_req: AdminAuthenticatedRequest, res: Response) => {
+    try {
+      await prisma.workerActivityLog.updateMany({
+        where: { category: "STAFF_SIGNOUT", statusBadge: "UNREAD" },
+        data: { statusBadge: "READ" },
+      });
+      return res.status(200).json({ ok: true });
+    } catch (err) {
+      console.error("POST /api/admin/alerts/signouts/ack-all failed:", err);
+      return res.status(500).json({ error: "Gagal menandai semua notifikasi sign out." });
+    }
+  }
+);
 
 export default router;

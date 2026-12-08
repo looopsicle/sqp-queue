@@ -6,9 +6,17 @@ import {
   AdminQrTicketItem,
   AdminTicketingPolicy,
   AdminVisitorTicketItem,
+  QrCreationSource,
   adminFetch,
+  downloadCsvFile,
+  formatCreationSourceMeta,
   formatTimeWib,
 } from "../../../lib/adminApi";
+import { isAttractionVisible } from "../../../lib/featureFlags";
+
+const VISIBLE_ADMIN_ATTRACTIONS = ADMIN_ATTRACTIONS.filter((a) =>
+  isAttractionVisible(a.id)
+);
 
 interface TicketsListResponse {
   ticketingPolicy?: AdminTicketingPolicy;
@@ -20,12 +28,17 @@ export default function ManualTicketEntryPage() {
   const [holder, setHolder] = useState("");
   const [orderNumber, setOrderNumber] = useState("");
   const [orderRef, setOrderRef] = useState("");
-  const [attraction, setAttraction] = useState(ADMIN_ATTRACTIONS[0].id);
+  const [bundlingName, setBundlingName] = useState("");
+  const [attraction, setAttraction] = useState(
+    VISIBLE_ADMIN_ATTRACTIONS[0]?.id ?? ADMIN_ATTRACTIONS[0].id
+  );
   const [quantity, setQuantity] = useState("1");
   const [validDate, setValidDate] = useState("");
   const [notes, setNotes] = useState("");
 
   const [filterAttraction, setFilterAttraction] = useState("all");
+  const [sourceFilter, setSourceFilter] = useState<"all" | QrCreationSource>("all");
+  const [bundlingOnly, setBundlingOnly] = useState(false);
   const [searchQ, setSearchQ] = useState("");
   const [qrTickets, setQrTickets] = useState<AdminQrTicketItem[]>([]);
   const [visitorTickets, setVisitorTickets] = useState<AdminVisitorTicketItem[]>([]);
@@ -102,6 +115,7 @@ export default function ManualTicketEntryPage() {
         holderName: holder,
         orderNumber,
         orderRef,
+        bundlingName: bundlingName.trim() || undefined,
         attractionId: attraction,
         quantity: Number(quantity),
         validDate,
@@ -124,19 +138,80 @@ export default function ManualTicketEntryPage() {
     setHolder("");
     setOrderNumber("");
     setOrderRef("");
+    setBundlingName("");
     setQuantity("1");
     setValidDate("");
     setNotes("");
     void loadTickets();
   }
 
+  const displayedQrTickets = qrTickets.filter((r) => {
+    if (bundlingOnly && !r.bundlingName) return false;
+    if (sourceFilter !== "all" && (r.creationSource ?? "POS_MANUAL") !== sourceFilter) {
+      return false;
+    }
+    return true;
+  });
+  const displayedVisitorTickets = visitorTickets.filter((v) => {
+    if (bundlingOnly && !v.bundlingName) return false;
+    if (
+      sourceFilter !== "all" &&
+      v.creationSource &&
+      v.creationSource !== sourceFilter
+    ) {
+      return false;
+    }
+    return true;
+  });
+
+  function handleExportTicketsCsv() {
+    downloadCsvFile(
+      `sqp-tiket-qr-${new Date().toISOString().slice(0, 10)}.csv`,
+      [
+        "Kode Klaim QR",
+        "Struk POS",
+        "Sumber Input",
+        "Paket Bundling",
+        "Aktivitas",
+        "Dewasa",
+        "Anak",
+        "Total Peserta",
+        "Penerbit",
+        "Status",
+        "Dibuat",
+      ],
+      displayedQrTickets.map((r) => [
+        r.claimCode,
+        r.posReceiptNumber,
+        formatCreationSourceMeta(r.creationSource).label,
+        r.bundlingName ?? "",
+        r.attractionName,
+        r.adultCount,
+        r.childCount,
+        r.totalParticipants,
+        r.issuedByWorker,
+        r.status,
+        formatTimeWib(r.createdAt),
+      ])
+    );
+  }
+
   return (
     <div className="space-y-6">
-      <div>
-        <h2 className="text-2xl font-extrabold">Buat / Kelola Tiket</h2>
-        <p className="mt-1 text-sm text-[#778274]">
-          Terbitkan tiket QR atau Free Pass manual langsung ke database PostgreSQL.
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-2xl font-extrabold">Buat / Kelola Tiket</h2>
+          <p className="mt-1 text-sm text-[#778274]">
+            Terbitkan tiket QR atau paket Bundling manual langsung ke database PostgreSQL.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={handleExportTicketsCsv}
+          className="cursor-pointer rounded-xl bg-[#4D8B45] px-4 py-2.5 text-sm font-bold text-white hover:bg-[#3F783B]"
+        >
+          Export CSV
+        </button>
       </div>
 
       {ticketingPolicy && (
@@ -215,15 +290,29 @@ export default function ManualTicketEntryPage() {
 
             <div>
               <label htmlFor="adm-tkt-order" className="block text-sm font-semibold">
-                Nomor tiket / Order Number *
+                Nomor tiket / Order Number {bundlingName.trim() ? "(Opsional jika Bundling)" : "*"}
               </label>
               <input
                 id="adm-tkt-order"
                 name="orderNumber"
-                required
+                required={!bundlingName.trim()}
                 value={orderNumber}
                 onChange={(e) => setOrderNumber(e.target.value)}
-                placeholder="Contoh: SQP-8841"
+                placeholder={bundlingName.trim() ? "Opsional (otomatis BNDL-...)" : "Contoh: SQP-8841"}
+                className="mt-2 w-full rounded-xl border border-[#DCE4D8] px-3 py-2.5"
+              />
+            </div>
+
+            <div>
+              <label htmlFor="adm-tkt-bundling" className="block text-sm font-semibold">
+                Nama Paket Bundling (Input Manual)
+              </label>
+              <input
+                id="adm-tkt-bundling"
+                name="bundlingName"
+                value={bundlingName}
+                onChange={(e) => setBundlingName(e.target.value)}
+                placeholder="Contoh: Paket Keluarga Hemat (Tanpa OCR)"
                 className="mt-2 w-full rounded-xl border border-[#DCE4D8] px-3 py-2.5"
               />
             </div>
@@ -255,7 +344,7 @@ export default function ManualTicketEntryPage() {
                 }
                 className="mt-2 w-full rounded-xl border border-[#DCE4D8] px-3 py-2.5"
               >
-                {ADMIN_ATTRACTIONS.map((a) => (
+                {VISIBLE_ADMIN_ATTRACTIONS.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
                   </option>
@@ -350,12 +439,44 @@ export default function ManualTicketEntryPage() {
                 className="mt-1.5 w-full rounded-xl border border-[#DCE4D8] px-3 py-2.5 text-sm"
               >
                 <option value="all">Semua Atraksi</option>
-                {ADMIN_ATTRACTIONS.map((a) => (
+                {VISIBLE_ADMIN_ATTRACTIONS.map((a) => (
                   <option key={a.id} value={a.id}>
                     {a.name}
                   </option>
                 ))}
               </select>
+            </div>
+            <div>
+              <label htmlFor="adm-tkt-filter-src" className="block text-xs font-bold text-[#778274]">
+                Filter Sumber Input (Anti-Kecurangan)
+              </label>
+              <select
+                id="adm-tkt-filter-src"
+                name="sourceFilter"
+                value={sourceFilter}
+                onChange={(e) =>
+                  setSourceFilter(e.target.value as "all" | QrCreationSource)
+                }
+                className="mt-1.5 w-full rounded-xl border border-[#DCE4D8] px-3 py-2.5 text-sm"
+              >
+                <option value="all">Semua Sumber Input</option>
+                <option value="POS_OCR">Struk POS (OCR)</option>
+                <option value="POS_MANUAL">Input Manual POS</option>
+                <option value="BUNDLING_MANUAL">Manual Bundling</option>
+                <option value="ADMIN_MANUAL">Manual Superadmin</option>
+              </select>
+            </div>
+            <div className="flex items-center gap-2 pt-1">
+              <input
+                id="adm-tkt-bundling-only"
+                type="checkbox"
+                checked={bundlingOnly}
+                onChange={(e) => setBundlingOnly(e.target.checked)}
+                className="h-4 w-4 rounded border-[#DCE4D8] accent-[#4D8B45]"
+              />
+              <label htmlFor="adm-tkt-bundling-only" className="text-xs font-bold text-[#33445E]">
+                Tampilkan hanya tiket paket Bundling
+              </label>
             </div>
             <div>
               <label htmlFor="adm-tkt-search" className="block text-xs font-bold text-[#778274]">
@@ -384,12 +505,12 @@ export default function ManualTicketEntryPage() {
           <div className="mt-5 grid grid-cols-2 gap-3 text-center">
             <div className="rounded-xl bg-[#F5F7F2] p-3">
               <p className="text-xs text-[#778274]">Tiket QR Tercatat</p>
-              <p className="mt-1 text-2xl font-extrabold">{qrTickets.length}</p>
+              <p className="mt-1 text-2xl font-extrabold">{displayedQrTickets.length}</p>
             </div>
             <div className="rounded-xl bg-[#F5F7F2] p-3">
               <p className="text-xs text-[#778274]">Tiket Pengunjung</p>
               <p className="mt-1 text-2xl font-extrabold">
-                {visitorTickets.length}
+                {displayedVisitorTickets.length}
               </p>
             </div>
           </div>
@@ -397,13 +518,15 @@ export default function ManualTicketEntryPage() {
       </div>
 
       <section className="rounded-2xl border border-[#E4EAE0] bg-white p-5">
-        <h3 className="text-lg font-extrabold">Tiket QR Terbaru ({qrTickets.length})</h3>
+        <h3 className="text-lg font-extrabold">Tiket QR Terbaru ({displayedQrTickets.length})</h3>
         <div className="mt-4 overflow-x-auto">
-          <table className="w-full min-w-[700px] text-left text-sm">
+          <table className="w-full min-w-[860px] text-left text-sm">
             <thead className="bg-[#F5F7F2] text-xs uppercase text-[#778274]">
               <tr>
                 <th className="p-3">Kode Klaim QR</th>
                 <th className="p-3">Struk POS</th>
+                <th className="p-3">Sumber Input</th>
+                <th className="p-3">Bundling</th>
                 <th className="p-3">Aktivitas</th>
                 <th className="p-3">Peserta</th>
                 <th className="p-3">Penerbit</th>
@@ -412,30 +535,49 @@ export default function ManualTicketEntryPage() {
               </tr>
             </thead>
             <tbody>
-              {qrTickets.length === 0 ? (
+              {displayedQrTickets.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-4 text-[#778274]">
+                  <td colSpan={9} className="p-4 text-[#778274]">
                     Tidak ada tiket QR yang cocok.
                   </td>
                 </tr>
               ) : (
-                qrTickets.map((r) => (
-                  <tr key={r.id} className="border-t border-[#EDF0EA]">
-                    <td className="p-3 font-mono text-xs font-bold">{r.claimCode}</td>
-                    <td className="p-3 font-semibold">{r.posReceiptNumber}</td>
-                    <td className="p-3">{r.attractionName}</td>
-                    <td className="p-3">{r.totalParticipants} org</td>
-                    <td className="p-3 text-xs">{r.issuedByWorker}</td>
-                    <td className="p-3">
-                      <span className="rounded-full bg-[#E8EFD9] px-2.5 py-0.5 text-xs font-bold text-[#3F783B]">
-                        {r.status}
-                      </span>
-                    </td>
-                    <td className="p-3 text-xs text-[#778274]">
-                      {formatTimeWib(r.createdAt)}
-                    </td>
-                  </tr>
-                ))
+                displayedQrTickets.map((r) => {
+                  const sourceMeta = formatCreationSourceMeta(r.creationSource);
+                  return (
+                    <tr key={r.id} className="border-t border-[#EDF0EA]">
+                      <td className="p-3 font-mono text-xs font-bold">{r.claimCode}</td>
+                      <td className="p-3 font-semibold">{r.posReceiptNumber}</td>
+                      <td className="p-3">
+                        <span
+                          className={`inline-block rounded-full px-2.5 py-0.5 text-xs font-bold whitespace-nowrap ${sourceMeta.badgeClass}`}
+                        >
+                          {sourceMeta.label}
+                        </span>
+                      </td>
+                      <td className="p-3">
+                        {r.bundlingName ? (
+                          <span className="inline-block rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-bold text-amber-900">
+                            {r.bundlingName}
+                          </span>
+                        ) : (
+                          <span className="text-xs text-[#94A3B8]">Reguler</span>
+                        )}
+                      </td>
+                      <td className="p-3">{r.attractionName}</td>
+                      <td className="p-3">{r.totalParticipants} org</td>
+                      <td className="p-3 text-xs">{r.issuedByWorker}</td>
+                      <td className="p-3">
+                        <span className="rounded-full bg-[#E8EFD9] px-2.5 py-0.5 text-xs font-bold text-[#3F783B]">
+                          {r.status}
+                        </span>
+                      </td>
+                      <td className="p-3 text-xs text-[#778274]">
+                        {formatTimeWib(r.createdAt)}
+                      </td>
+                    </tr>
+                  );
+                })
               )}
             </tbody>
           </table>

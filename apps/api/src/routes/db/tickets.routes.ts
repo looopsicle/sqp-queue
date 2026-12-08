@@ -112,7 +112,13 @@ router.patch("/", async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as {
       accountId?: string;
       ticketId?: string;
-      action?: "join_queue" | "toggle_queue" | "use_ticket";
+      action?:
+        | "join_queue"
+        | "toggle_queue"
+        | "use_ticket"
+        | "complete_sub_activity"
+        | "finish_ropes_early";
+      subActivityId?: "kiddy-rope" | "rope-course" | "roll-glider";
     };
 
     if (!body.accountId || !body.ticketId || !body.action) {
@@ -125,6 +131,7 @@ router.patch("/", async (req: Request, res: Response) => {
       accountId: body.accountId,
       ticketId: body.ticketId,
       action: body.action,
+      subActivityId: body.subActivityId,
     });
     if (!result.ok) {
       return res

@@ -17,17 +17,61 @@ import queuePassRouter from "./routes/queue-pass.routes.js"
 import queueEntryRouter from "./routes/queue-entry.routes.js"
 
 import { prisma } from "./lib/prisma.js"
+import { createRateLimiter } from "./middleware/rateLimit.js"
 
 const app = express()
 
-app.use(helmet())
+app.set("trust proxy", 1)
+
+app.use(
+    helmet({
+        crossOriginResourcePolicy: { policy: "same-site" },
+    })
+)
+
+const isProduction = process.env.NODE_ENV === "production"
+const allowedOrigins = (process.env.FRONTEND_URL ?? "")
+    .split(",")
+    .map((origin) => origin.trim())
+    .filter(Boolean)
 
 app.use(
     cors({
-        origin: process.env.FRONTEND_URL ? [process.env.FRONTEND_URL, true] : true,
+        origin: (origin, callback) => {
+            if (!origin) {
+                callback(null, true)
+                return
+            }
+            if (!isProduction) {
+                callback(null, true)
+                return
+            }
+            if (allowedOrigins.includes(origin)) {
+                callback(null, true)
+                return
+            }
+            callback(new Error(`Origin not allowed by CORS: ${origin}`))
+        },
         credentials: true,
     })
 )
+
+const staffLoginRateLimiter = createRateLimiter({
+    windowMs: 15 * 60 * 1000,
+    max: 15,
+    message: "Terlalu banyak percobaan login. Silakan tunggu beberapa menit sebelum mencoba lagi.",
+})
+
+const visitorMutationRateLimiter = createRateLimiter({
+    windowMs: 5 * 60 * 1000,
+    max: 80,
+    message: "Terlalu banyak permintaan dalam waktu singkat. Mohon coba sebentar lagi.",
+})
+
+app.use("/api/worker/auth/login", staffLoginRateLimiter)
+app.use("/api/admin/auth/login", staffLoginRateLimiter)
+app.use("/api/db/visitor-session/guest", visitorMutationRateLimiter)
+app.use("/api/db/tickets", visitorMutationRateLimiter)
 
 app.use(express.json({ limit: "6mb" }))
 

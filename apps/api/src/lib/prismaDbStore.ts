@@ -7,6 +7,7 @@ import {
   AttractionId,
   DbAccountPublic,
   DbVisitorTicket,
+  QrCreationSource,
   RideOperationalStatus,
   RideOperationalSummary,
   TicketQueueStatus,
@@ -33,6 +34,7 @@ import {
   getParkTicketingSettings,
   getParkWeatherSettings,
 } from "./parkSettingsService.js";
+import { resolveEffectiveRideVisitMode } from "./superAdminCatalog.js";
 
 function resolveRepoRootDir(): string {
   const cwd = process.cwd();
@@ -125,7 +127,9 @@ function mapDbVisitorTicket(row: {
   queueNodesJson: string;
   estimatedBoardingTime: string;
   joinedQueueAt: string;
-  usedDateText: string | null;
+  usedDateText?: string | null;
+  usedAt?: Date | null;
+  completedSubActivitiesJson?: string;
   expiresAt: Date | null;
   createdAt: Date;
 }): DbVisitorTicket {
@@ -171,10 +175,138 @@ function mapDbVisitorTicket(row: {
     estimatedBoardingTime: row.estimatedBoardingTime,
     joinedQueueAt: row.joinedQueueAt,
     usedDateText: row.usedDateText ?? undefined,
+    usedAt: row.usedAt ? row.usedAt.toISOString() : undefined,
+    completedSubActivities: parseJsonStringArray(
+      row.completedSubActivitiesJson ?? "[]"
+    ),
     expiresAt: row.expiresAt ? row.expiresAt.toISOString() : undefined,
     isExpired: expired,
     createdAt: row.createdAt.toISOString(),
   };
+}
+
+async function enrichTicketsWithQueueCallState(
+  tickets: DbVisitorTicket[]
+): Promise<DbVisitorTicket[]> {
+  if (tickets.length === 0) return tickets;
+  const ticketIds = tickets.map((t) => t.id);
+  const qrIds = tickets
+    .map((t) => t.workerQrTicketId)
+    .filter((id): id is string => Boolean(id));
+
+  const [entries, activeRideEntries, qrRows] = await Promise.all([
+    prisma.workerQueueEntry.findMany({
+      where: { visitorTicketId: { in: ticketIds } },
+      orderBy: { createdAt: "desc" },
+    }),
+    prisma.workerQueueEntry.findMany({
+      where: { status: { in: ["QUEUED", "CALLED"] } },
+      orderBy: { createdAt: "asc" },
+    }),
+    qrIds.length > 0
+      ? prisma.workerQrTicket.findMany({
+          where: { id: { in: qrIds } },
+          select: { id: true, bundlingName: true },
+        })
+      : Promise.resolve([]),
+  ]);
+
+  const latestByTicketId = new Map<string, (typeof entries)[number]>();
+  for (const entry of entries) {
+    if (entry.visitorTicketId && !latestByTicketId.has(entry.visitorTicketId)) {
+      latestByTicketId.set(entry.visitorTicketId, entry);
+    }
+  }
+  const bundlingByQrId = new Map<string, string>();
+  for (const qr of qrRows) {
+    if (qr.bundlingName) bundlingByQrId.set(qr.id, qr.bundlingName);
+  }
+
+  const visitModeCache = new Map<
+    string,
+    Awaited<ReturnType<typeof resolveEffectiveRideVisitMode>>
+  >();
+  for (const t of tickets) {
+    if (!visitModeCache.has(t.attractionId)) {
+      visitModeCache.set(
+        t.attractionId,
+        await resolveEffectiveRideVisitMode(t.attractionId)
+      );
+    }
+  }
+
+  return tickets.map((ticket) => {
+    const entry = latestByTicketId.get(ticket.id);
+    const bundlingName = ticket.workerQrTicketId
+      ? bundlingByQrId.get(ticket.workerQrTicketId)
+      : undefined;
+
+    if (!entry) {
+      return {
+        ...ticket,
+        ...(bundlingName ? { bundlingName } : {}),
+      };
+    }
+
+    const callStatus =
+      entry.status === "CALLED" ||
+      entry.status === "COMPLETED" ||
+      entry.status === "MISSED" ||
+      entry.status === "QUEUED"
+        ? entry.status
+        : undefined;
+
+    let estimatedWaitMinutes = ticket.estimatedWaitMinutes;
+    let peopleAheadCount = ticket.peopleAheadCount;
+    let liveQueueNodes = ticket.queueNodes;
+
+    if (
+      ticket.queueStatus === "in_queue" &&
+      (entry.status === "QUEUED" || entry.status === "CALLED")
+    ) {
+      const rideEntries = activeRideEntries.filter(
+        (r) => r.attractionId === ticket.attractionId
+      );
+      const visitMode = visitModeCache.get(ticket.attractionId);
+      const cap = Math.max(1, visitMode?.activeBatchCapacity ?? 15);
+      const dur = Math.max(1, visitMode?.activeBatchDurationMin ?? 60);
+
+      if (entry.status === "CALLED") {
+        peopleAheadCount = 0;
+        estimatedWaitMinutes = 0;
+      } else {
+        const ahead = rideEntries.filter(
+          (r) =>
+            r.id !== entry.id &&
+            (r.status === "CALLED" ||
+              r.createdAt.getTime() < entry.createdAt.getTime())
+        );
+        peopleAheadCount = ahead.reduce(
+          (sum, r) => sum + Math.max(1, r.partySize || 1),
+          0
+        );
+        estimatedWaitMinutes =
+          peopleAheadCount === 0
+            ? dur
+            : Math.ceil(peopleAheadCount / cap) * dur;
+
+        const prevCodes = ahead.slice(-2).map((r) => r.ticketNumber);
+        liveQueueNodes = [...prevCodes, "YOU"];
+      }
+    }
+
+    return {
+      ...ticket,
+      ...(bundlingName ? { bundlingName } : {}),
+      queuePosition: entry.ticketNumber || ticket.queuePosition,
+      queueNodes: liveQueueNodes,
+      queueCallStatus: callStatus,
+      calledAt: entry.calledAt ? entry.calledAt.toISOString() : undefined,
+      calledTicketNumber: entry.ticketNumber,
+      ...(estimatedWaitMinutes !== undefined ? { estimatedWaitMinutes } : {}),
+      ...(peopleAheadCount !== undefined ? { peopleAheadCount } : {}),
+    };
+  });
 }
 
 /**
@@ -212,10 +344,55 @@ export async function expireStaleWorkerQrs(
 export async function getRideStatusesMap(): Promise<
   Record<AttractionId, RideOperationalSummary>
 > {
-  const [rows, weather] = await Promise.all([
-    prisma.rideOperationalConfig.findMany(),
-    getParkWeatherSettings(),
-  ]);
+  const [rows, weather, activeEntries, expressMode, ropesMode, climbMode] =
+    await Promise.all([
+      prisma.rideOperationalConfig.findMany(),
+      getParkWeatherSettings(),
+      prisma.workerQueueEntry.findMany({
+        where: { status: { in: ["QUEUED", "CALLED"] } },
+        select: { attractionId: true, status: true, partySize: true },
+      }),
+      resolveEffectiveRideVisitMode("sqp-express"),
+      resolveEffectiveRideVisitMode("adventure-ropes"),
+      resolveEffectiveRideVisitMode("wall-climbing"),
+    ]);
+
+  const modeByRide: Record<
+    AttractionId,
+    Awaited<ReturnType<typeof resolveEffectiveRideVisitMode>>
+  > = {
+    "sqp-express": expressMode,
+    "adventure-ropes": ropesMode,
+    "wall-climbing": climbMode,
+  };
+
+  const countWaitAndCall = (rideId: AttractionId) => {
+    const rideRows = activeEntries.filter((e) => e.attractionId === rideId);
+    const waitingRows = rideRows.filter((e) => e.status === "QUEUED");
+    const calledRows = rideRows.filter((e) => e.status === "CALLED");
+    const waitingPeople = waitingRows.reduce(
+      (sum, r) => sum + Math.max(1, r.partySize || 1),
+      0
+    );
+    const mode = modeByRide[rideId];
+    const cap = Math.max(1, mode.activeBatchCapacity);
+    const dur = Math.max(1, mode.activeBatchDurationMin);
+    const estWait =
+      waitingPeople === 0 ? 0 : Math.ceil(waitingPeople / cap) * dur;
+    return {
+      waitingCount: waitingRows.length,
+      calledCount: calledRows.length,
+      activeBatchCapacity: cap,
+      activeBatchDurationMin: dur,
+      estimatedWaitMinutes: estWait,
+      effectiveVisitMode: mode.effectiveVisitMode,
+    };
+  };
+
+  const expressStats = countWaitAndCall("sqp-express");
+  const ropesStats = countWaitAndCall("adventure-ropes");
+  const climbStats = countWaitAndCall("wall-climbing");
+
   const defaults: Record<AttractionId, RideOperationalSummary> = {
     "sqp-express": {
       attractionId: "sqp-express",
@@ -223,6 +400,7 @@ export async function getRideStatusesMap(): Promise<
       operationalStatus: "BUKA",
       activeBatchCode: "B-012",
       updatedAt: new Date().toISOString(),
+      ...expressStats,
     },
     "adventure-ropes": {
       attractionId: "adventure-ropes",
@@ -230,6 +408,7 @@ export async function getRideStatusesMap(): Promise<
       operationalStatus: "BUKA",
       activeBatchCode: "R-008",
       updatedAt: new Date().toISOString(),
+      ...ropesStats,
       weatherSuspended: weather.adventureRopesRainSuspended,
       weatherNotice: weather.rainWarningMessageId,
     },
@@ -239,6 +418,7 @@ export async function getRideStatusesMap(): Promise<
       operationalStatus: "BUKA",
       activeBatchCode: "A-017",
       updatedAt: new Date().toISOString(),
+      ...climbStats,
     },
   };
 
@@ -248,12 +428,15 @@ export async function getRideStatusesMap(): Promise<
       row.operationalStatus === "JEDA" || row.operationalStatus === "TUTUP"
         ? row.operationalStatus
         : "BUKA";
+    const stats = countWaitAndCall(row.id);
     defaults[row.id] = {
       attractionId: row.id,
       displayName: row.displayName,
       operationalStatus: status,
       activeBatchCode: row.activeBatchCode,
       updatedAt: row.updatedAt.toISOString(),
+      ...stats,
+      estimatedWaitMinutes: status === "BUKA" ? stats.estimatedWaitMinutes : 0,
       ...(row.id === "adventure-ropes"
         ? {
             weatherSuspended: weather.adventureRopesRainSuspended,
@@ -322,13 +505,20 @@ export async function ensureGuestAccountForSession(
 }> {
   const accountId = `guest-${guestSessionId}`;
   const shortId = guestSessionId.slice(0, 8);
+  const tagDigits = String(
+    1000 +
+      (guestSessionId
+        .split("")
+        .reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7) %
+        9000)
+  );
   await prisma.account.upsert({
     where: { id: accountId },
     update: {},
     create: {
       id: accountId,
-      username: `guest_${shortId}`,
-      fullName: "Guest",
+      username: `guest_${tagDigits}_${shortId.slice(0, 4)}`,
+      fullName: `Tamu #${tagDigits}`,
       email: `guest.${shortId}@guest.sqpqueue.local`,
       phone: "",
       passwordHash: "guest-session-locked",
@@ -433,7 +623,9 @@ export async function getAccountWithTickets(accountId: string): Promise<{
     return { account: null, activeTickets: [], historyTickets: [] };
   }
 
-  const mapped = found.tickets.map(mapDbVisitorTicket);
+  const mapped = await enrichTicketsWithQueueCallState(
+    found.tickets.map(mapDbVisitorTicket)
+  );
   const activeTickets = mapped.filter((t) => t.queueStatus !== "used");
   const historyTickets = mapped.filter((t) => t.queueStatus === "used");
 
@@ -582,7 +774,9 @@ export async function loginAccount(input: {
   }
 
   await getParkTicketingSettings();
-  const mapped = found.tickets.map(mapDbVisitorTicket);
+  const mapped = await enrichTicketsWithQueueCallState(
+    found.tickets.map(mapDbVisitorTicket)
+  );
   const activeTickets = mapped.filter((t) => t.queueStatus !== "used");
   const historyTickets = mapped.filter((t) => t.queueStatus === "used");
 
@@ -754,6 +948,9 @@ export async function listWorkerQrTicketsWithPng(
       attractionName: r.attractionName,
       activityName: attrId === "sqp-express" ? "SQP Express" : "Roll Glider",
       bundlingName: r.bundlingName ?? undefined,
+      creationSource:
+        (r.creationSource as QrCreationSource) ||
+        (r.bundlingName ? "BUNDLING_MANUAL" : "POS_MANUAL"),
       adultCount: r.adultCount,
       childCount: r.childCount,
       totalParticipants: r.totalParticipants,
@@ -781,6 +978,7 @@ export async function createWorkerQrTicket(input: {
   adultCount: number;
   childCount: number;
   bundlingName?: string | undefined;
+  creationSource?: QrCreationSource | undefined;
   issuedByWorker?: string | undefined;
   staffAccountId?: string | undefined;
 }): Promise<{
@@ -848,6 +1046,21 @@ export async function createWorkerQrTicket(input: {
 
   const rawReceipt = (input.posReceiptNumber || "").trim().toUpperCase();
   const bundling = input.bundlingName?.trim();
+  const resolvedSource: QrCreationSource = bundling
+    ? "BUNDLING_MANUAL"
+    : input.creationSource === "POS_OCR" ||
+        input.creationSource === "ADMIN_MANUAL" ||
+        input.creationSource === "POS_MANUAL"
+      ? input.creationSource
+      : "POS_MANUAL";
+  const sourceLabel =
+    resolvedSource === "POS_OCR"
+      ? "Struk POS (OCR)"
+      : resolvedSource === "BUNDLING_MANUAL"
+        ? "Manual Bundling"
+        : resolvedSource === "ADMIN_MANUAL"
+          ? "Manual Superadmin"
+          : "Input Manual POS";
   const totalExistingCount = await prisma.workerQrTicket.count();
   const seq = totalExistingCount + 1;
   const posReceiptNumber =
@@ -900,6 +1113,7 @@ export async function createWorkerQrTicket(input: {
         activityName:
           attractionId === "sqp-express" ? "SQP Express" : "Roll Glider",
         bundlingName: bundling || null,
+        creationSource: resolvedSource,
         adultCount,
         childCount,
         totalParticipants,
@@ -921,11 +1135,12 @@ export async function createWorkerQrTicket(input: {
         referenceCode: `REF-${posReceiptNumber}`,
         summary: `Tiket QR ${
           attractionId === "sqp-express" ? "SQP Express" : "Roll Glider"
-        } diterbitkan (${totalParticipants} peserta)`,
+        } diterbitkan (${totalParticipants} peserta) · Sumber: ${sourceLabel}`,
         statusBadge: "AVAILABLE",
         metadataJson: JSON.stringify({
           claimCode,
           posReceiptNumber,
+          creationSource: resolvedSource,
           adultCount,
           childCount,
           expiresAt: expiresAt ? expiresAt.toISOString() : null,
@@ -946,6 +1161,7 @@ export async function createWorkerQrTicket(input: {
       attractionName: created.attractionName,
       activityName: attractionId === "sqp-express" ? "SQP Express" : "Roll Glider",
       bundlingName: created.bundlingName ?? undefined,
+      creationSource: resolvedSource,
       adultCount: created.adultCount,
       childCount: created.childCount,
       totalParticipants: created.totalParticipants,
@@ -1040,7 +1256,11 @@ export async function claimWorkerQrToAccount(input: {
     };
   }
 
-  const holderName = account.isGuest ? "Guest" : account.username;
+  const holderName = account.isGuest
+    ? account.fullName && account.fullName !== "Guest"
+      ? account.fullName
+      : `Tamu ${account.username.replace(/[^0-9]/g, "").slice(0, 4) || "SQP"}`
+    : account.username;
   const attrId: WorkerQrAttractionId =
     qr.attractionId === "adventure-ropes" ? "adventure-ropes" : "sqp-express";
   const attrMeta = ATTRACTIONS_TICKET_META[attrId];
@@ -1198,7 +1418,11 @@ export async function addTicketsToAccount(input: {
   const sameDayExpiry = policy.timeBasedTicketingEnabled
     ? computeSameDayExpiryWib(now)
     : null;
-  const holderName = account.isGuest ? "Guest" : account.username;
+  const holderName = account.isGuest
+    ? account.fullName && account.fullName !== "Guest"
+      ? account.fullName
+      : `Tamu ${account.username.replace(/[^0-9]/g, "").slice(0, 4) || "SQP"}`
+    : account.username;
 
   for (let i = 0; i < input.tickets.length; i++) {
     const t = input.tickets[i];
@@ -1240,7 +1464,13 @@ export async function addTicketsToAccount(input: {
 export async function updateAccountTicketAction(input: {
   accountId: string;
   ticketId: string;
-  action: "join_queue" | "toggle_queue" | "use_ticket";
+  action:
+    | "join_queue"
+    | "toggle_queue"
+    | "use_ticket"
+    | "complete_sub_activity"
+    | "finish_ropes_early";
+  subActivityId?: "kiddy-rope" | "rope-course" | "roll-glider" | undefined;
 }): Promise<{
   ok: boolean;
   statusCode?: number | undefined;
@@ -1333,11 +1563,92 @@ export async function updateAccountTicketAction(input: {
       },
     });
   } else if (input.action === "use_ticket") {
+    if (target.queueStatus !== "in_queue") {
+      return {
+        ok: false,
+        statusCode: 409,
+        error:
+          "Tiket belum berada dalam antrean aktif (atau giliran sebelumnya terlewat). Silakan gabung antrean kembali terlebih dahulu.",
+      };
+    }
     updatedRow = await prisma.visitorTicket.update({
       where: { id: target.id },
       data: {
         queueStatus: "used",
         usedDateText: formatShortUsedDateWib(now),
+        usedAt: now,
+        estimatedBoardingTime: formatTimeColonWib(now),
+      },
+    });
+    await prisma.workerQueueEntry.updateMany({
+      where: { visitorTicketId: target.id, status: { in: ["QUEUED", "CALLED"] } },
+      data: { status: "COMPLETED", completedAt: now },
+    });
+  } else if (input.action === "complete_sub_activity") {
+    const subId = input.subActivityId;
+    if (
+      subId !== "kiddy-rope" &&
+      subId !== "rope-course" &&
+      subId !== "roll-glider"
+    ) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error: "Pilih aktivitas Adventure Ropes yang valid.",
+      };
+    }
+    const currentCompleted = parseJsonStringArray(
+      target.completedSubActivitiesJson ?? "[]"
+    );
+    const nextCompleted = currentCompleted.includes(subId)
+      ? currentCompleted
+      : [...currentCompleted, subId];
+    const allThreeDone =
+      nextCompleted.includes("kiddy-rope") &&
+      nextCompleted.includes("rope-course") &&
+      nextCompleted.includes("roll-glider");
+
+    updatedRow = await prisma.visitorTicket.update({
+      where: { id: target.id },
+      data: {
+        completedSubActivitiesJson: JSON.stringify(nextCompleted),
+        ...(allThreeDone
+          ? {
+              queueStatus: "used",
+              usedDateText: formatShortUsedDateWib(now),
+              usedAt: now,
+              estimatedBoardingTime: formatTimeColonWib(now),
+            }
+          : {}),
+      },
+    });
+    if (allThreeDone) {
+      await prisma.workerQueueEntry.updateMany({
+        where: {
+          visitorTicketId: target.id,
+          status: { in: ["QUEUED", "CALLED"] },
+        },
+        data: { status: "COMPLETED", completedAt: now },
+      });
+    }
+  } else if (input.action === "finish_ropes_early") {
+    const currentCompleted = parseJsonStringArray(
+      target.completedSubActivitiesJson ?? "[]"
+    );
+    if (currentCompleted.length === 0) {
+      return {
+        ok: false,
+        statusCode: 400,
+        error:
+          "Selesaikan minimal 1 wahana (misal Kiddy Rope atau Rope Course) sebelum mengakhiri tiket.",
+      };
+    }
+    updatedRow = await prisma.visitorTicket.update({
+      where: { id: target.id },
+      data: {
+        queueStatus: "used",
+        usedDateText: formatShortUsedDateWib(now),
+        usedAt: now,
         estimatedBoardingTime: formatTimeColonWib(now),
       },
     });
@@ -1378,6 +1689,12 @@ export async function updateAccountTicketAction(input: {
           visitorTicketId: target.id,
         },
       });
+      updatedRow = await prisma.visitorTicket.update({
+        where: { id: target.id },
+        data: {
+          queuePosition: ticketNo,
+        },
+      });
       if (rideCfg) {
         await prisma.rideOperationalConfig.update({
           where: { id: rideCfg.id },
@@ -1388,9 +1705,13 @@ export async function updateAccountTicketAction(input: {
   }
 
   const details = await getAccountWithTickets(input.accountId);
+  const enrichedTicket =
+    details.activeTickets.find((t) => t.id === updatedRow.id) ??
+    details.historyTickets.find((t) => t.id === updatedRow.id) ??
+    mapDbVisitorTicket(updatedRow);
   return {
     ok: true,
-    ticket: mapDbVisitorTicket(updatedRow),
+    ticket: enrichedTicket,
     activeTickets: details.activeTickets,
     historyTickets: details.historyTickets,
   };

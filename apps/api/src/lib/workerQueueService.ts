@@ -5,6 +5,7 @@ import {
   WorkerQueueEntryRecord,
 } from "../data/dbTypes.js";
 import { RIDE_METADATA } from "./workerRules.js";
+import { resolveEffectiveRideVisitMode } from "./superAdminCatalog.js";
 
 function mapQueueEntry(row: {
   id: string;
@@ -177,6 +178,19 @@ export async function advanceRideQueueTurn(input: {
         data: { status: outcome, completedAt: now },
       });
 
+      if (outcome === "MISSED" && called.visitorTicketId) {
+        await tx.visitorTicket.updateMany({
+          where: {
+            id: called.visitorTicketId,
+            queueStatus: { not: "used" },
+          },
+          data: {
+            queueStatus: "not_joined",
+            joinedQueueAt: "",
+          },
+        });
+      }
+
       await tx.workerActivityLog.create({
         data: {
           attractionId: input.attractionId,
@@ -214,6 +228,198 @@ export async function advanceRideQueueTurn(input: {
       ? `Giliran ${nextQueued.ticketNumber} dipanggil (${outcome === "MISSED" ? "sebelumnya MISSED" : "sebelumnya selesai"}).`
       : `Giliran ${called?.ticketNumber} ditandai ${outcome}.`,
     activeBatchCode: newActiveCode,
+  };
+}
+
+export type QueueActionType = "CALL" | "MISSED" | "COMPLETE";
+
+/**
+ * Executes an explicit queue action:
+ * - CALL: batch-calls QUEUED entries up to the ride's active visit-mode capacity
+ * - MISSED: marks CALLED entry/entries MISSED and resets linked VisitorTickets to not_joined
+ * - COMPLETE: marks CALLED entry/entries COMPLETED
+ */
+export async function performRideQueueAction(input: {
+  attractionId: string;
+  action: QueueActionType;
+  entryId?: string | undefined;
+  staffAccountId?: string | undefined;
+}): Promise<{
+  advanced: boolean;
+  message: string;
+  activeBatchCode: string;
+}> {
+  const now = new Date();
+  const cfg = await prisma.rideOperationalConfig.findUnique({
+    where: { id: input.attractionId },
+  });
+  const currentCode = cfg?.activeBatchCode || "-";
+
+  if (input.action === "CALL") {
+    const [visitMode, calledRows, queuedRows] = await Promise.all([
+      resolveEffectiveRideVisitMode(input.attractionId),
+      prisma.workerQueueEntry.findMany({
+        where: { attractionId: input.attractionId, status: "CALLED" },
+        orderBy: { createdAt: "asc" },
+      }),
+      prisma.workerQueueEntry.findMany({
+        where: { attractionId: input.attractionId, status: "QUEUED" },
+        orderBy: { createdAt: "asc" },
+      }),
+    ]);
+
+    if (queuedRows.length === 0) {
+      return {
+        advanced: false,
+        message: "Tidak ada antrean menunggu untuk dipanggil.",
+        activeBatchCode: currentCode,
+      };
+    }
+
+    const batchCap = Math.max(1, visitMode.activeBatchCapacity);
+    const calledPeople = calledRows.reduce(
+      (sum, r) => sum + Math.max(1, r.partySize || 1),
+      0
+    );
+    const remaining = Math.max(0, batchCap - calledPeople);
+
+    if (calledRows.length > 0 && remaining === 0) {
+      return {
+        advanced: false,
+        message: `Batch panggilan sudah penuh (${calledPeople}/${batchCap} org). Tandai Selesai atau Missed terlebih dahulu.`,
+        activeBatchCode: currentCode,
+      };
+    }
+
+    const toCall: typeof queuedRows = [];
+    let pickedPeople = 0;
+    for (const entry of queuedRows) {
+      const size = Math.max(1, entry.partySize || 1);
+      if (pickedPeople + size <= remaining) {
+        toCall.push(entry);
+        pickedPeople += size;
+      } else if (calledRows.length === 0 && toCall.length === 0) {
+        // Always allow calling at least the first group if no one is currently CALLED
+        toCall.push(entry);
+        pickedPeople += size;
+        break;
+      } else {
+        break;
+      }
+    }
+
+    if (toCall.length === 0) {
+      return {
+        advanced: false,
+        message: `Sisa slot batch (${remaining} org) tidak cukup untuk grup berikutnya.`,
+        activeBatchCode: currentCode,
+      };
+    }
+
+    const firstCode = toCall[0]!.ticketNumber;
+    const modeLabel =
+      visitMode.effectiveVisitMode === "PEAK" ? "Peak" : "Off-Peak";
+
+    await prisma.$transaction(async (tx) => {
+      await tx.workerQueueEntry.updateMany({
+        where: { id: { in: toCall.map((e) => e.id) } },
+        data: { status: "CALLED", calledAt: now },
+      });
+
+      if (cfg) {
+        await tx.rideOperationalConfig.update({
+          where: { id: input.attractionId },
+          data: { activeBatchCode: firstCode },
+        });
+      }
+
+      await tx.workerActivityLog.create({
+        data: {
+          attractionId: input.attractionId,
+          staffAccountId: input.staffAccountId ?? null,
+          category: "BATCH_EVENT",
+          referenceCode: firstCode,
+          summary: `Memanggil ${toCall.length} antrean (${pickedPeople} org, mode ${modeLabel})`,
+          statusBadge: "CALLED",
+        },
+      });
+    });
+
+    return {
+      advanced: true,
+      message: `Memanggil ${toCall.length} antrean (${pickedPeople} org, mode ${modeLabel}).`,
+      activeBatchCode: firstCode,
+    };
+  }
+
+  const targets = await prisma.workerQueueEntry.findMany({
+    where: {
+      attractionId: input.attractionId,
+      status: "CALLED",
+      ...(input.entryId ? { id: input.entryId } : {}),
+    },
+    orderBy: { createdAt: "asc" },
+  });
+
+  if (targets.length === 0) {
+    return {
+      advanced: false,
+      message:
+        input.action === "MISSED"
+          ? "Tidak ada antrean berstatus CALLED untuk ditandai Missed."
+          : "Tidak ada antrean berstatus CALLED untuk diselesaikan.",
+      activeBatchCode: currentCode,
+    };
+  }
+
+  const nextStatus = input.action === "MISSED" ? "MISSED" : "COMPLETED";
+  const ticketIds = targets
+    .map((t) => t.visitorTicketId)
+    .filter((id): id is string => Boolean(id));
+
+  await prisma.$transaction(async (tx) => {
+    await tx.workerQueueEntry.updateMany({
+      where: { id: { in: targets.map((t) => t.id) } },
+      data: { status: nextStatus, completedAt: now },
+    });
+
+    if (input.action === "MISSED" && ticketIds.length > 0) {
+      await tx.visitorTicket.updateMany({
+        where: {
+          id: { in: ticketIds },
+          queueStatus: { not: "used" },
+        },
+        data: {
+          queueStatus: "not_joined",
+          joinedQueueAt: "",
+        },
+      });
+    }
+
+    for (const entry of targets) {
+      await tx.workerActivityLog.create({
+        data: {
+          attractionId: input.attractionId,
+          staffAccountId: input.staffAccountId ?? null,
+          category: "BATCH_EVENT",
+          referenceCode: entry.ticketNumber,
+          summary:
+            input.action === "MISSED"
+              ? `${entry.participantName} (${entry.ticketNumber}) tidak hadir saat dipanggil`
+              : `Antrean ${entry.ticketNumber} (${entry.participantName}) diselesaikan`,
+          statusBadge: nextStatus,
+        },
+      });
+    }
+  });
+
+  return {
+    advanced: true,
+    message:
+      input.action === "MISSED"
+        ? `${targets.length} antrean ditandai MISSED (tiket dikembalikan ke belum antre).`
+        : `${targets.length} antrean ditandai SELESAI.`,
+    activeBatchCode: currentCode,
   };
 }
 

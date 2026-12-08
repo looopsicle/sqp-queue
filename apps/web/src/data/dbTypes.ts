@@ -30,6 +30,12 @@ export type WorkerQrAttractionId = Extract<
 
 export type WorkerQrStatus = "AVAILABLE" | "CLAIMED" | "EXPIRED";
 
+export type QrCreationSource =
+  | "POS_OCR"
+  | "POS_MANUAL"
+  | "BUNDLING_MANUAL"
+  | "ADMIN_MANUAL";
+
 export interface WorkerQrTicketRecord {
   id: string;
   claimCode: string;
@@ -38,6 +44,7 @@ export interface WorkerQrTicketRecord {
   attractionName: string;
   activityName: "SQP Express" | "Roll Glider";
   bundlingName?: string;
+  creationSource?: QrCreationSource;
   adultCount: number;
   childCount: number;
   totalParticipants: number;
@@ -61,6 +68,12 @@ export interface RideOperationalSummary {
   operationalStatus: RideOperationalStatus;
   activeBatchCode: string;
   updatedAt: string;
+  waitingCount?: number;
+  calledCount?: number;
+  activeBatchCapacity?: number;
+  activeBatchDurationMin?: number;
+  estimatedWaitMinutes?: number;
+  effectiveVisitMode?: "OFF_PEAK" | "PEAK";
   weatherSuspended?: boolean;
   weatherNotice?: string;
 }
@@ -73,6 +86,7 @@ export interface StaffProfilePublic {
   employeeCode: string;
   assignedAttractionId: AttractionId;
   avatarUrl: string;
+  mustChangePassword?: boolean;
 }
 
 export interface WorkerConfigPayload {
@@ -91,6 +105,14 @@ export interface WorkerConfigPayload {
   timeBasedTicketingEnabled: boolean;
   adventureRopesRainSuspended: boolean;
   geminiAvailable: boolean;
+  effectiveVisitMode?: "OFF_PEAK" | "PEAK";
+  globalVisitMode?: "PER_RIDE" | "PEAK" | "OFF_PEAK";
+  activeBatchCapacity?: number;
+  activeBatchDurationMin?: number;
+  peakBatchCapacity?: number;
+  peakBatchDurationMin?: number;
+  offPeakBatchCapacity?: number;
+  offPeakBatchDurationMin?: number;
 }
 
 export interface WorkerQueueEntryRecord {
@@ -129,7 +151,9 @@ export interface WorkerActivityRecord {
     | "TICKET_EDITED"
     | "QUEUE_STATUS"
     | "BATCH_EVENT"
-    | "INCIDENT";
+    | "INCIDENT"
+    | "STAFF_SIGNOUT"
+    | "PASSWORD_CHANGED";
   referenceCode: string;
   summary: string;
   statusBadge: string;
