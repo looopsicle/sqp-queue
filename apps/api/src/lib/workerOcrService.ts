@@ -123,6 +123,84 @@ export function parseStrictReceiptText(
   };
 }
 
+export type BackupOcrProvider = "tesseract" | "paddleocr" | "none";
+
+const MAX_OCR_IMAGE_BYTES = 5 * 1024 * 1024;
+const DEFAULT_GEMINI_OCR_MODEL = "gemini-3.5-flash";
+
+interface ValidatedReceiptImage {
+  mimeType: string;
+  base64Data: string;
+  normalizedDataUrl: string;
+}
+
+/**
+ * Validates receipt image data URLs for allowed MIME types and decoded payload size (<= 5 MB).
+ */
+function validateReceiptImageDataUrl(
+  imageDataUrl: string
+):
+  | { ok: true; image: ValidatedReceiptImage }
+  | { ok: false; reason: string } {
+  const match = imageDataUrl
+    .trim()
+    .match(/^data:(image\/(?:jpeg|jpg|png|webp|heic|heif));base64,([A-Za-z0-9+/=\s]+)$/i);
+
+  if (!match || !match[1] || !match[2]) {
+    return {
+      ok: false,
+      reason:
+        "Format gambar struk tidak valid. Gunakan JPEG, PNG, WebP, atau HEIC/HEIF.",
+    };
+  }
+
+  const rawMime = match[1].toLowerCase();
+  const mimeType = rawMime === "image/jpg" ? "image/jpeg" : rawMime;
+  const base64Data = match[2].replace(/\s+/g, "");
+
+  if (!base64Data) {
+    return { ok: false, reason: "Data gambar struk kosong." };
+  }
+
+  const decodedBytes = Buffer.from(base64Data, "base64").length;
+  if (decodedBytes <= 0) {
+    return { ok: false, reason: "Data gambar struk tidak dapat didekode." };
+  }
+  if (decodedBytes > MAX_OCR_IMAGE_BYTES) {
+    return {
+      ok: false,
+      reason:
+        "Ukuran gambar struk melebihi batas maksimal 5 MB. Kompres atau foto ulang.",
+    };
+  }
+
+  return {
+    ok: true,
+    image: {
+      mimeType,
+      base64Data,
+      normalizedDataUrl: `data:${mimeType};base64,${base64Data}`,
+    },
+  };
+}
+
+function resolveGeminiOcrModel(): string {
+  const configured = (process.env.GEMINI_OCR_MODEL || "").trim();
+  if (!configured || !/^[a-zA-Z0-9._-]+$/.test(configured)) {
+    return DEFAULT_GEMINI_OCR_MODEL;
+  }
+  return configured;
+}
+
+export function resolveBackupOcrProvider(): BackupOcrProvider {
+  const configured = (process.env.OCR_FALLBACK_PROVIDER || "tesseract")
+    .trim()
+    .toLowerCase();
+  if (configured === "paddleocr") return "paddleocr";
+  if (configured === "none") return "none";
+  return "tesseract";
+}
+
 interface GeminiExtractedSchema {
   readable?: boolean;
   unreadableReason?: string | null;
@@ -138,8 +216,31 @@ interface GeminiExtractedSchema {
   confidence?: number | null;
 }
 
+const GEMINI_RECEIPT_RESPONSE_SCHEMA = {
+  type: "OBJECT",
+  properties: {
+    readable: { type: "BOOLEAN" },
+    unreadableReason: { type: "STRING", nullable: true },
+    kiosk: { type: "STRING", nullable: true },
+    detectedAttractionId: {
+      type: "STRING",
+      enum: ["sqp-express", "adventure-ropes", "wall-climbing", "unknown"],
+      nullable: true,
+    },
+    orderNumber: { type: "STRING", nullable: true },
+    orderRef: { type: "STRING", nullable: true },
+    timestamp: { type: "STRING", nullable: true },
+    adultCount: { type: "INTEGER", nullable: true },
+    childCount: { type: "INTEGER", nullable: true },
+    totalQuantity: { type: "INTEGER", nullable: true },
+    totalAmount: { type: "STRING", nullable: true },
+    confidence: { type: "NUMBER", nullable: true },
+  },
+  required: ["readable", "detectedAttractionId", "confidence"],
+};
+
 async function callGeminiVisionReceiptOcr(
-  imageDataUrl: string,
+  image: ValidatedReceiptImage,
   expectedAttractionId: WorkerQrAttractionId
 ): Promise<
   | { kind: "ok"; data: GeminiExtractedSchema }
@@ -150,33 +251,31 @@ async function callGeminiVisionReceiptOcr(
     return { kind: "fallback", reason: "GEMINI_API_KEY not configured" };
   }
 
-  const match = imageDataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/);
-  if (!match || !match[1] || !match[2]) {
-    return { kind: "fallback", reason: "Invalid image data URL" };
-  }
-
-  const mimeType = match[1];
-  const base64Data = match[2];
-
+  const model = resolveGeminiOcrModel();
   const prompt = [
-    "You are inspecting a thermal POS ticket receipt for Scientia Square Park (SQP).",
+    "You are inspecting a thermal POS ticket receipt for Scientia Square Park (SQP) in Indonesian or English.",
     `The staff portal currently expects ride: ${expectedAttractionId}.`,
     "Extract ONLY facts directly visible in the image. NEVER fabricate, guess, or default missing values.",
     "Rules:",
-    "1. Set readable=false if blurry, cut off, blank, not a SQP receipt, or missing a legible Order Number/POS Receipt Number or ticket quantity.",
-    "2. Classify detectedAttractionId as 'sqp-express' (Mini Train / SQP Express), 'adventure-ropes' (Adventure Rope / Roll Glider), 'wall-climbing', or 'unknown'. Do NOT default unclear rides to sqp-express.",
-    "3. Return strictly JSON matching this object shape:",
-    '{"readable": boolean, "unreadableReason": string|null, "kiosk": string|null, "detectedAttractionId": "sqp-express"|"adventure-ropes"|"wall-climbing"|"unknown", "orderNumber": string|null, "orderRef": string|null, "timestamp": string|null, "adultCount": number|null, "childCount": number|null, "totalQuantity": number|null, "totalAmount": string|null, "confidence": number}',
+    "1. Set readable=false if blurry, cut off, blank, not an SQP receipt, or missing a legible Order Number / No. Struk / Receipt No. or ticket quantity.",
+    "2. Classify detectedAttractionId as 'sqp-express' (Mini Train / SQP Express / Kereta), 'adventure-ropes' (Adventure Rope / Roll Glider / High Ropes / Kiddy Rope / Rope Course), 'wall-climbing', or 'unknown'. Do NOT default unclear rides to sqp-express.",
+    "3. Extract orderNumber (e.g. 'Order Number', 'No. Struk', 'Receipt No.') and optional orderRef (e.g. 'Order Ref: SQP-...').",
+    "4. Sum quantities across all matching attraction line items (e.g. '2 x Rp 40.000', '2 Dewasa', '1 Anak'); split adultCount and childCount only if explicitly shown, otherwise set adultCount=totalQuantity and childCount=0.",
+    "5. Ignore promo/tax lines (such as PROMO or Total Tax) when counting participants.",
+    "6. Return strictly JSON matching the response schema.",
   ].join("\n");
 
   try {
-    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${encodeURIComponent(
-      apiKey
-    )}`;
+    const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
+      model
+    )}:generateContent`;
     const response = await fetch(endpoint, {
       method: "POST",
-      headers: { "Content-Type": "application/json" },
-      signal: AbortSignal.timeout(15000),
+      headers: {
+        "Content-Type": "application/json",
+        "x-goog-api-key": apiKey,
+      },
+      signal: AbortSignal.timeout(20000),
       body: JSON.stringify({
         contents: [
           {
@@ -184,8 +283,8 @@ async function callGeminiVisionReceiptOcr(
               { text: prompt },
               {
                 inlineData: {
-                  mimeType,
-                  data: base64Data,
+                  mimeType: image.mimeType,
+                  data: image.base64Data,
                 },
               },
             ],
@@ -194,6 +293,7 @@ async function callGeminiVisionReceiptOcr(
         generationConfig: {
           temperature: 0.1,
           responseMimeType: "application/json",
+          responseSchema: GEMINI_RECEIPT_RESPONSE_SCHEMA,
         },
       }),
     });
@@ -201,7 +301,7 @@ async function callGeminiVisionReceiptOcr(
     if (!response.ok) {
       return {
         kind: "fallback",
-        reason: `Gemini HTTP ${response.status}`,
+        reason: `Gemini (${model}) HTTP ${response.status}`,
       };
     }
 
@@ -225,8 +325,97 @@ async function callGeminiVisionReceiptOcr(
   }
 }
 
+async function callPaddleOcrBackup(
+  image: ValidatedReceiptImage
+): Promise<
+  | {
+      kind: "ok";
+      rawText: string;
+      confidence: number;
+      parsed: ReturnType<typeof parseStrictReceiptText>;
+    }
+  | { kind: "unavailable"; reason: string }
+> {
+  const endpoint = (process.env.PADDLE_OCR_ENDPOINT || "").trim();
+  if (!endpoint) {
+    return {
+      kind: "unavailable",
+      reason: "PADDLE_OCR_ENDPOINT not configured",
+    };
+  }
+
+  const paddleApiKey = (process.env.PADDLE_OCR_API_KEY || "").trim();
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+  };
+  if (paddleApiKey) {
+    headers["Authorization"] = `Bearer ${paddleApiKey}`;
+  }
+
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST",
+      headers,
+      signal: AbortSignal.timeout(15000),
+      body: JSON.stringify({
+        imageDataUrl: image.normalizedDataUrl,
+        mimeType: image.mimeType,
+        base64Data: image.base64Data,
+      }),
+    });
+
+    if (!response.ok) {
+      return {
+        kind: "unavailable",
+        reason: `PaddleOCR HTTP ${response.status}`,
+      };
+    }
+
+    const data = (await response.json()) as {
+      rawText?: string;
+      text?: string;
+      lines?: unknown[];
+      confidence?: number;
+    };
+
+    const rawText =
+      typeof data.rawText === "string"
+        ? data.rawText
+        : typeof data.text === "string"
+        ? data.text
+        : Array.isArray(data.lines)
+        ? data.lines.filter((line): line is string => typeof line === "string").join("\n")
+        : "";
+
+    if (!rawText.trim()) {
+      return {
+        kind: "unavailable",
+        reason: "Empty PaddleOCR response",
+      };
+    }
+
+    const parsed = parseStrictReceiptText(rawText);
+    const confidence =
+      typeof data.confidence === "number"
+        ? Math.max(0, Math.min(1, data.confidence))
+        : 0.78;
+
+    return {
+      kind: "ok",
+      rawText,
+      confidence,
+      parsed,
+    };
+  } catch (err) {
+    return {
+      kind: "unavailable",
+      reason: err instanceof Error ? err.message : "PaddleOCR request error",
+    };
+  }
+}
+
 async function validateExtractedReceiptForRide(params: {
-  engine: "gemini-vision" | "tesseract-local";
+  engine: "gemini-vision" | "paddle-ocr" | "tesseract-local";
   expectedAttractionId: WorkerQrAttractionId;
   readable: boolean;
   unreadableReason?: string | undefined;
@@ -376,10 +565,45 @@ async function validateExtractedReceiptForRide(params: {
   };
 }
 
+function validateParsedReceiptTextForRide(params: {
+  engine: "paddle-ocr" | "tesseract-local";
+  expectedAttractionId: WorkerQrAttractionId;
+  rawText: string;
+  confidence?: number | undefined;
+}): Promise<WorkerOcrResult> {
+  const parsed = parseStrictReceiptText(params.rawText);
+  const hasCoreFields =
+    Boolean(parsed.orderNumber) &&
+    typeof parsed.totalQuantity === "number" &&
+    parsed.totalQuantity > 0;
+
+  return validateExtractedReceiptForRide({
+    engine: params.engine,
+    expectedAttractionId: params.expectedAttractionId,
+    readable: hasCoreFields,
+    detectedAttractionId: parsed.detectedAttractionId,
+    kiosk: parsed.kiosk,
+    orderNumber: parsed.orderNumber,
+    orderRef: parsed.orderRef,
+    timestamp: parsed.timestamp,
+    adultCount: parsed.adultCount,
+    childCount: parsed.childCount,
+    totalQuantity: parsed.totalQuantity,
+    totalAmount: parsed.totalAmount,
+    confidence:
+      typeof params.confidence === "number"
+        ? Math.max(0, Math.min(1, params.confidence))
+        : hasCoreFields
+        ? 0.72
+        : 0,
+    rawText: params.rawText,
+  });
+}
+
 /**
  * Runs Hybrid Receipt OCR for SQP Express or Roll Glider staff:
- * - Tries Gemini Flash Vision first when GEMINI_API_KEY is configured and imageDataUrl is present
- * - Falls back cleanly to strict unbiased local Tesseract OCR parsing
+ * - Primary: Gemini Vision (configured via GEMINI_API_KEY + GEMINI_OCR_MODEL)
+ * - Pluggable Backup (OCR_FALLBACK_PROVIDER): PaddleOCR HTTP adapter -> Tesseract local fallback -> none
  */
 export async function analyzeWorkerReceiptOcr(input: {
   expectedAttractionId: WorkerQrAttractionId;
@@ -389,39 +613,30 @@ export async function analyzeWorkerReceiptOcr(input: {
 }): Promise<WorkerOcrResult> {
   // If client already ran local Tesseract fallback text and sent it for server validation
   if (typeof input.clientOcrText === "string") {
-    const parsed = parseStrictReceiptText(input.clientOcrText);
-    const hasCoreFields =
-      Boolean(parsed.orderNumber) &&
-      typeof parsed.totalQuantity === "number" &&
-      parsed.totalQuantity > 0;
-
-    return validateExtractedReceiptForRide({
+    return validateParsedReceiptTextForRide({
       engine: "tesseract-local",
       expectedAttractionId: input.expectedAttractionId,
-      readable: hasCoreFields,
-      detectedAttractionId: parsed.detectedAttractionId,
-      kiosk: parsed.kiosk,
-      orderNumber: parsed.orderNumber,
-      orderRef: parsed.orderRef,
-      timestamp: parsed.timestamp,
-      adultCount: parsed.adultCount,
-      childCount: parsed.childCount,
-      totalQuantity: parsed.totalQuantity,
-      totalAmount: parsed.totalAmount,
-      confidence:
-        typeof input.clientConfidence === "number"
-          ? Math.max(0, Math.min(1, input.clientConfidence))
-          : hasCoreFields
-          ? 0.72
-          : 0,
       rawText: input.clientOcrText,
+      confidence: input.clientConfidence,
     });
   }
 
-  // Try Gemini Flash Vision when configured
+  // Primary: validate image then call Gemini Vision + configured backup provider
   if (input.imageDataUrl) {
+    const validated = validateReceiptImageDataUrl(input.imageDataUrl);
+    if (!validated.ok) {
+      return {
+        ok: false,
+        engine: "unreadable",
+        errorCode: "UNREADABLE",
+        errorReason: validated.reason,
+        detectedAttractionId: "unknown",
+        confidence: 0,
+      };
+    }
+
     const geminiRes = await callGeminiVisionReceiptOcr(
-      input.imageDataUrl,
+      validated.image,
       input.expectedAttractionId
     );
     if (geminiRes.kind === "ok") {
@@ -458,11 +673,43 @@ export async function analyzeWorkerReceiptOcr(input: {
       });
     }
 
+    const backupProvider = resolveBackupOcrProvider();
+    if (backupProvider === "paddleocr") {
+      const paddleRes = await callPaddleOcrBackup(validated.image);
+      if (paddleRes.kind === "ok") {
+        return validateParsedReceiptTextForRide({
+          engine: "paddle-ocr",
+          expectedAttractionId: input.expectedAttractionId,
+          rawText: paddleRes.rawText,
+          confidence: paddleRes.confidence,
+        });
+      }
+      return {
+        ok: false,
+        engine: "tesseract-local",
+        fallbackToLocalOcr: true,
+        errorReason: `${geminiRes.reason}; ${paddleRes.reason}`,
+        detectedAttractionId: "unknown",
+        confidence: 0,
+      };
+    }
+
+    if (backupProvider === "tesseract") {
+      return {
+        ok: false,
+        engine: "tesseract-local",
+        fallbackToLocalOcr: true,
+        errorReason: geminiRes.reason,
+        detectedAttractionId: "unknown",
+        confidence: 0,
+      };
+    }
+
     return {
       ok: false,
-      engine: "tesseract-local",
-      fallbackToLocalOcr: true,
-      errorReason: geminiRes.reason,
+      engine: "unreadable",
+      errorCode: "UNREADABLE",
+      errorReason: `Gemini OCR gagal (${geminiRes.reason}) dan fallback OCR dinonaktifkan. Silakan foto ulang atau gunakan Input Manual.`,
       detectedAttractionId: "unknown",
       confidence: 0,
     };

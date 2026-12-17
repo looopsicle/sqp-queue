@@ -163,7 +163,7 @@ export interface WorkerActivityRecord {
 
 export interface WorkerOcrResponse {
   ok: boolean;
-  engine: "gemini-vision" | "tesseract-local" | "unreadable";
+  engine: "gemini-vision" | "paddle-ocr" | "tesseract-local" | "unreadable";
   fallbackToLocalOcr?: boolean;
   errorReason?: string;
   errorCode?: "UNREADABLE" | "CROSS_RIDE" | "DUPLICATE_RECEIPT" | "PAST_CLOSE";

@@ -4,8 +4,16 @@ import {
   generateWorkerQrPngFile,
   listWorkerQrTicketsWithPng,
 } from "../../lib/prismaDbStore.js";
+import {
+  AuthenticatedRequest,
+  requireQrCapableStaff,
+  requireStaffAuth,
+} from "../../middleware/requireStaffAuth.js";
+import { RIDE_METADATA } from "../../lib/workerRules.js";
 
 const router = Router();
+
+router.use(requireStaffAuth);
 
 function resolveRequestOrigin(req: Request): string {
   const forwardedHost = req.get("x-forwarded-host");
@@ -24,10 +32,13 @@ function resolveRequestOrigin(req: Request): string {
   return process.env.FRONTEND_URL || "http://192.168.1.8:3000";
 }
 
-router.get("/", async (req: Request, res: Response) => {
+router.get("/", async (req: AuthenticatedRequest, res: Response) => {
   try {
+    const staff = req.staff!;
     const origin = resolveRequestOrigin(req);
-    const qrs = await listWorkerQrTicketsWithPng(origin);
+    const qrs = (await listWorkerQrTicketsWithPng(origin)).filter(
+      (q) => q.attractionId === staff.assignedAttractionId
+    );
     return res.status(200).json({ qrs });
   } catch (err) {
     console.error("GET /api/db/worker-qr failed:", err);
@@ -35,46 +46,64 @@ router.get("/", async (req: Request, res: Response) => {
   }
 });
 
-router.post("/", async (req: Request, res: Response) => {
-  try {
-    const body = (req.body ?? {}) as {
-      posReceiptNumber?: string;
-      attractionId?: string;
-      adultCount?: number;
-      childCount?: number;
-      bundlingName?: string;
-      issuedByWorker?: string;
-      targetOrigin?: string;
-    };
+router.post(
+  "/",
+  requireQrCapableStaff,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const staff = req.staff!;
+      const body = (req.body ?? {}) as {
+        posReceiptNumber?: string;
+        attractionId?: string;
+        adultCount?: number;
+        childCount?: number;
+        bundlingName?: string;
+        targetOrigin?: string;
+      };
 
-    const result = await createWorkerQrTicket({
-      posReceiptNumber: body.posReceiptNumber,
-      attractionId: body.attractionId || "",
-      adultCount: body.adultCount ?? 0,
-      childCount: body.childCount ?? 0,
-      bundlingName: body.bundlingName,
-      issuedByWorker: body.issuedByWorker,
-    });
+      if (
+        typeof body.attractionId === "string" &&
+        body.attractionId.trim() !== "" &&
+        body.attractionId !== staff.assignedAttractionId
+      ) {
+        return res.status(403).json({
+          error: `Akses ditolak: Akun Anda terkunci untuk wahana "${
+            RIDE_METADATA[staff.assignedAttractionId].displayName
+          }" dan tidak dapat membuat QR untuk "${body.attractionId}".`,
+        });
+      }
 
-    if (!result.ok || !result.qr) {
-      return res
-        .status(result.statusCode ?? 400)
-        .json({ error: result.error });
+      const result = await createWorkerQrTicket({
+        posReceiptNumber: body.posReceiptNumber,
+        attractionId: staff.assignedAttractionId,
+        adultCount: body.adultCount ?? 0,
+        childCount: body.childCount ?? 0,
+        bundlingName: body.bundlingName,
+        issuedByWorker: staff.fullName,
+      });
+
+      if (!result.ok || !result.qr) {
+        return res
+          .status(result.statusCode ?? 400)
+          .json({ error: result.error });
+      }
+
+      const origin = body.targetOrigin || resolveRequestOrigin(req);
+      const pngInfo = await generateWorkerQrPngFile(result.qr.claimCode, origin);
+      const allQrs = (await listWorkerQrTicketsWithPng(origin)).filter(
+        (q) => q.attractionId === staff.assignedAttractionId
+      );
+      const savedQr = allQrs.find((q) => q.id === result.qr!.id) || {
+        ...result.qr,
+        qrImageUrl: pngInfo.qrImageUrl,
+        claimUrl: pngInfo.claimUrl,
+      };
+
+      return res.status(201).json({ qr: savedQr, qrs: allQrs });
+    } catch {
+      return res.status(400).json({ error: "Request body tidak valid." });
     }
-
-    const origin = body.targetOrigin || resolveRequestOrigin(req);
-    const pngInfo = await generateWorkerQrPngFile(result.qr.claimCode, origin);
-    const allQrs = await listWorkerQrTicketsWithPng(origin);
-    const savedQr = allQrs.find((q) => q.id === result.qr!.id) || {
-      ...result.qr,
-      qrImageUrl: pngInfo.qrImageUrl,
-      claimUrl: pngInfo.claimUrl,
-    };
-
-    return res.status(201).json({ qr: savedQr, qrs: allQrs });
-  } catch {
-    return res.status(400).json({ error: "Request body tidak valid." });
   }
-});
+);
 
 export default router;

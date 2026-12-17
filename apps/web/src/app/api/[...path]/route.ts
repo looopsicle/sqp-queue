@@ -76,6 +76,11 @@ async function proxyRequest(
       responseHeaders.append("set-cookie", cookie);
     }
 
+    responseHeaders.set(
+      "cache-control",
+      "private, no-store, no-cache, must-revalidate",
+    );
+
     const responseBody = await upstream.arrayBuffer();
     return new NextResponse(responseBody, {
       status: upstream.status,

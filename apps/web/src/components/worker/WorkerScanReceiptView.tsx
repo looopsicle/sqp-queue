@@ -135,7 +135,20 @@ export function WorkerScanReceiptView({
             imageDataUrl: params.uploadDataUrl,
           }),
         });
-        const visionData = (await visionRes.json()) as WorkerOcrResponse;
+        const visionData = (await visionRes.json()) as WorkerOcrResponse & {
+          error?: string;
+        };
+        if (!visionRes.ok && visionData.error && !visionData.errorReason) {
+          setOcrResult({
+            ok: false,
+            engine: "unreadable",
+            errorCode: "UNREADABLE",
+            errorReason: visionData.error,
+            detectedAttractionId: "unknown",
+            confidence: 0,
+          });
+          return;
+        }
         if (!visionData.fallbackToLocalOcr) {
           setOcrResult(visionData);
           return;
@@ -458,11 +471,21 @@ export function WorkerScanReceiptView({
 
           {scanState === "success" && ocrResult && (
             <div className="bg-white border-2 border-[#A8C943] rounded-[16px] p-6 space-y-4">
-              <div className="flex items-center justify-between">
-                <h3 className="font-bold text-[19px] text-[#183F2A]">
-                  Hasil Scan Struk
-                </h3>
-                <span className="bg-[#EDF6E8] text-[#4D8B45] font-extrabold text-[11.5px] px-3 py-1 rounded-full">
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-bold text-[19px] text-[#183F2A]">
+                    Hasil Scan Struk
+                  </h3>
+                  <p className="text-[11.5px] text-[#617368]">
+                    Engine:{" "}
+                    {ocrResult.engine === "gemini-vision"
+                      ? "Gemini Vision"
+                      : ocrResult.engine === "paddle-ocr"
+                      ? "PaddleOCR"
+                      : "Tesseract Lokal"}
+                  </p>
+                </div>
+                <span className="bg-[#EDF6E8] text-[#4D8B45] font-extrabold text-[11.5px] px-3 py-1 rounded-full shrink-0">
                   ✓ Scan Sukses
                 </span>
               </div>

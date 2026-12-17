@@ -1301,13 +1301,19 @@ export async function claimWorkerQrToAccount(input: {
     : "24 Jam (Mode Uji)";
 
   const result = await prisma.$transaction(async (tx) => {
-    const updatedQr = await tx.workerQrTicket.update({
-      where: { id: qr.id },
+    const claimed = await tx.workerQrTicket.updateMany({
+      where: { id: qr.id, status: "AVAILABLE" },
       data: {
         status: "CLAIMED",
         claimedByAccountId: account.id,
         claimedAt: now,
       },
+    });
+    if (claimed.count !== 1) {
+      return null;
+    }
+    const updatedQr = await tx.workerQrTicket.findUniqueOrThrow({
+      where: { id: qr.id },
     });
 
     const createdTicket = await tx.visitorTicket.create({
@@ -1359,6 +1365,14 @@ export async function claimWorkerQrToAccount(input: {
 
     return { updatedQr, createdTicket };
   });
+
+  if (!result) {
+    return {
+      ok: false,
+      statusCode: 409,
+      error: `QR "${qr.claimCode}" sudah diklaim dan tidak dapat digunakan ulang.`,
+    };
+  }
 
   const details = await getAccountWithTickets(account.id);
 
@@ -1571,19 +1585,37 @@ export async function updateAccountTicketAction(input: {
           "Tiket belum berada dalam antrean aktif (atau giliran sebelumnya terlewat). Silakan gabung antrean kembali terlebih dahulu.",
       };
     }
-    updatedRow = await prisma.visitorTicket.update({
-      where: { id: target.id },
-      data: {
-        queueStatus: "used",
-        usedDateText: formatShortUsedDateWib(now),
-        usedAt: now,
-        estimatedBoardingTime: formatTimeColonWib(now),
-      },
+    const redeemedTicket = await prisma.$transaction(async (tx) => {
+      const redeemed = await tx.visitorTicket.updateMany({
+        where: {
+          id: target.id,
+          accountId: input.accountId,
+          queueStatus: "in_queue",
+        },
+        data: {
+          queueStatus: "used",
+          usedDateText: formatShortUsedDateWib(now),
+          usedAt: now,
+          estimatedBoardingTime: formatTimeColonWib(now),
+        },
+      });
+      if (redeemed.count !== 1) {
+        return null;
+      }
+      await tx.workerQueueEntry.updateMany({
+        where: { visitorTicketId: target.id, status: { in: ["QUEUED", "CALLED"] } },
+        data: { status: "COMPLETED", completedAt: now },
+      });
+      return tx.visitorTicket.findUniqueOrThrow({ where: { id: target.id } });
     });
-    await prisma.workerQueueEntry.updateMany({
-      where: { visitorTicketId: target.id, status: { in: ["QUEUED", "CALLED"] } },
-      data: { status: "COMPLETED", completedAt: now },
-    });
+    if (!redeemedTicket) {
+      return {
+        ok: false,
+        statusCode: 409,
+        error: "Tiket sudah diredeem atau tidak lagi berada dalam antrean aktif.",
+      };
+    }
+    updatedRow = redeemedTicket;
   } else if (input.action === "complete_sub_activity") {
     const subId = input.subActivityId;
     if (

@@ -2,45 +2,47 @@ import { Router, Request, Response } from "express";
 import {
   getAccountWithTickets,
   getRideStatusesMap,
-  listAccounts,
   loginAccount,
   registerAccount,
   updateAccountProfile,
 } from "../../lib/prismaDbStore.js";
+import {
+  VisitorAuthenticatedRequest,
+  requireVisitorAuth,
+} from "../../middleware/requireVisitorAuth.js";
 
 const router = Router();
 
-router.get("/", async (req: Request, res: Response) => {
-  try {
-    const accountId =
-      typeof req.query.accountId === "string" ? req.query.accountId : null;
-    const [accounts, rideStatuses] = await Promise.all([
-      listAccounts(),
-      getRideStatusesMap(),
-    ]);
+router.get(
+  "/",
+  requireVisitorAuth,
+  async (req: VisitorAuthenticatedRequest, res: Response) => {
+    try {
+      const accountId = req.visitorAccountId!;
+      const [details, rideStatuses] = await Promise.all([
+        getAccountWithTickets(accountId),
+        getRideStatusesMap(),
+      ]);
 
-    if (accountId) {
-      const details = await getAccountWithTickets(accountId);
       if (!details.account) {
         return res
           .status(404)
-          .json({ error: "Akun tidak ditemukan.", accounts, rideStatuses });
+          .json({ error: "Akun tidak ditemukan.", accounts: [], rideStatuses });
       }
+
       return res.status(200).json({
-        accounts,
+        accounts: [details.account],
         rideStatuses,
         account: details.account,
         activeTickets: details.activeTickets,
         historyTickets: details.historyTickets,
       });
+    } catch (err) {
+      console.error("GET /api/db/accounts failed:", err);
+      return res.status(500).json({ error: "Gagal memuat akun dari database." });
     }
-
-    return res.status(200).json({ accounts, rideStatuses });
-  } catch (err) {
-    console.error("GET /api/db/accounts failed:", err);
-    return res.status(500).json({ error: "Gagal memuat akun dari database." });
   }
-});
+);
 
 router.post("/", async (req: Request, res: Response) => {
   try {
@@ -53,8 +55,13 @@ router.post("/", async (req: Request, res: Response) => {
       password?: string;
       identifier?: string;
       accountId?: string;
-      bypassPassword?: boolean;
     };
+
+    if (body.action === "switch") {
+      return res.status(403).json({
+        error: "Aksi pindah akun dinonaktifkan demi keamanan.",
+      });
+    }
 
     if (body.action === "register") {
       const result = await registerAccount({
@@ -67,95 +74,87 @@ router.post("/", async (req: Request, res: Response) => {
       if (!result.ok) {
         return res.status(400).json({ error: result.error });
       }
-      const [accounts, rideStatuses] = await Promise.all([
-        listAccounts(),
-        getRideStatusesMap(),
-      ]);
+      const rideStatuses = await getRideStatusesMap();
       return res.status(201).json({
         account: result.account,
         activeTickets: result.activeTickets,
         historyTickets: result.historyTickets,
-        accounts,
+        accounts: result.account ? [result.account] : [],
         rideStatuses,
       });
     }
 
-    if (body.action === "login" || body.action === "switch") {
+    if (body.action === "login") {
       const result = await loginAccount({
         identifier: body.identifier,
         password: body.password,
         accountId: body.accountId,
-        bypassPassword:
-          body.action === "switch" ? true : Boolean(body.bypassPassword),
+        bypassPassword: false,
       });
       if (!result.ok) {
         return res.status(401).json({ error: result.error });
       }
-      const [accounts, rideStatuses] = await Promise.all([
-        listAccounts(),
-        getRideStatusesMap(),
-      ]);
+      const rideStatuses = await getRideStatusesMap();
       return res.status(200).json({
         account: result.account,
         activeTickets: result.activeTickets,
         historyTickets: result.historyTickets,
-        accounts,
+        accounts: result.account ? [result.account] : [],
         rideStatuses,
       });
     }
 
     return res.status(400).json({
-      error: "Action harus 'register', 'login', atau 'switch'.",
+      error: "Action harus 'register' atau 'login'.",
     });
   } catch {
     return res.status(400).json({ error: "Request body tidak valid." });
   }
 });
 
-router.patch("/", async (req: Request, res: Response) => {
-  try {
-    const body = (req.body ?? {}) as {
-      accountId?: string;
-      username?: string;
-      fullName?: string;
-      email?: string;
-      phone?: string;
-      currentPassword?: string;
-      newPassword?: string;
-    };
+router.patch(
+  "/",
+  requireVisitorAuth,
+  async (req: VisitorAuthenticatedRequest, res: Response) => {
+    try {
+      const accountId = req.visitorAccountId!;
+      const body = (req.body ?? {}) as {
+        username?: string;
+        fullName?: string;
+        email?: string;
+        phone?: string;
+        currentPassword?: string;
+        newPassword?: string;
+      };
 
-    if (!body.accountId) {
-      return res.status(400).json({ error: "accountId wajib diisi." });
+      const result = await updateAccountProfile({
+        accountId,
+        username: body.username,
+        fullName: body.fullName,
+        email: body.email,
+        phone: body.phone,
+        currentPassword: body.currentPassword,
+        newPassword: body.newPassword,
+      });
+      if (!result.ok) {
+        return res.status(400).json({ error: result.error });
+      }
+
+      const [details, rideStatuses] = await Promise.all([
+        getAccountWithTickets(accountId),
+        getRideStatusesMap(),
+      ]);
+      return res.status(200).json({
+        account: result.account,
+        activeTickets: details.activeTickets,
+        historyTickets: details.historyTickets,
+        accounts: result.account ? [result.account] : [],
+        rideStatuses,
+      });
+    } catch {
+      return res.status(400).json({ error: "Gagal memperbarui profil." });
     }
-
-    const result = await updateAccountProfile({
-      accountId: body.accountId,
-      username: body.username,
-      fullName: body.fullName,
-      email: body.email,
-      phone: body.phone,
-      currentPassword: body.currentPassword,
-      newPassword: body.newPassword,
-    });
-    if (!result.ok) {
-      return res.status(400).json({ error: result.error });
-    }
-
-    const [details, accounts, rideStatuses] = await Promise.all([
-      getAccountWithTickets(body.accountId),
-      listAccounts(),
-      getRideStatusesMap(),
-    ]);
-    return res.status(200).json({
-      account: result.account,
-      activeTickets: details.activeTickets,
-      historyTickets: details.historyTickets,
-      accounts,
-      rideStatuses,
-    });
-  } catch {
-    return res.status(400).json({ error: "Gagal memperbarui profil." });
   }
-});
+);
 
 export default router;

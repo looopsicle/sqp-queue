@@ -1,23 +1,24 @@
-import { Router, Request, Response } from "express";
+import { Router, Response } from "express";
 import { VisitorTicket } from "../../data/dbTypes.js";
 import {
   addTicketsToAccount,
   claimWorkerQrToAccount,
   getAccountWithTickets,
   getRideStatusesMap,
-  listAccounts,
-  listWorkerQrTicketsWithPng,
   updateAccountTicketAction,
 } from "../../lib/prismaDbStore.js";
+import {
+  VisitorAuthenticatedRequest,
+  requireVisitorAuth,
+} from "../../middleware/requireVisitorAuth.js";
 
 const router = Router();
 
-router.get("/", async (req: Request, res: Response) => {
+router.use(requireVisitorAuth);
+
+router.get("/", async (req: VisitorAuthenticatedRequest, res: Response) => {
   try {
-    const accountId =
-      typeof req.query.accountId === "string" && req.query.accountId
-        ? req.query.accountId
-        : "acc-kevcak";
+    const accountId = req.visitorAccountId!;
     const [details, rideStatuses] = await Promise.all([
       getAccountWithTickets(accountId),
       getRideStatusesMap(),
@@ -37,16 +38,14 @@ router.get("/", async (req: Request, res: Response) => {
   }
 });
 
-router.post("/", async (req: Request, res: Response) => {
+router.post("/", async (req: VisitorAuthenticatedRequest, res: Response) => {
   try {
+    const accountId = req.visitorAccountId!;
     const body = (req.body ?? {}) as {
       action?: "claim-qr" | "add-tickets";
-      accountId?: string;
       claimCode?: string;
       tickets?: VisitorTicket[];
     };
-
-    const accountId = body.accountId || "acc-kevcak";
 
     if (body.action === "claim-qr") {
       const result = await claimWorkerQrToAccount({
@@ -58,18 +57,12 @@ router.post("/", async (req: Request, res: Response) => {
           .status(result.statusCode ?? 400)
           .json({ error: result.error });
       }
-      const [accounts, workerQrs, rideStatuses] = await Promise.all([
-        listAccounts(),
-        listWorkerQrTicketsWithPng(),
-        getRideStatusesMap(),
-      ]);
+      const rideStatuses = await getRideStatusesMap();
       return res.status(200).json({
         qr: result.qr,
         ticket: result.ticket,
         activeTickets: result.activeTickets,
         historyTickets: result.historyTickets,
-        accounts,
-        workerQrs,
         rideStatuses,
       });
     }
@@ -87,14 +80,10 @@ router.post("/", async (req: Request, res: Response) => {
       if (!result.ok) {
         return res.status(400).json({ error: result.error });
       }
-      const [accounts, rideStatuses] = await Promise.all([
-        listAccounts(),
-        getRideStatusesMap(),
-      ]);
+      const rideStatuses = await getRideStatusesMap();
       return res.status(200).json({
         activeTickets: result.activeTickets,
         historyTickets: result.historyTickets,
-        accounts,
         rideStatuses,
       });
     }
@@ -107,10 +96,10 @@ router.post("/", async (req: Request, res: Response) => {
   }
 });
 
-router.patch("/", async (req: Request, res: Response) => {
+router.patch("/", async (req: VisitorAuthenticatedRequest, res: Response) => {
   try {
+    const accountId = req.visitorAccountId!;
     const body = (req.body ?? {}) as {
-      accountId?: string;
       ticketId?: string;
       action?:
         | "join_queue"
@@ -121,14 +110,14 @@ router.patch("/", async (req: Request, res: Response) => {
       subActivityId?: "kiddy-rope" | "rope-course" | "roll-glider";
     };
 
-    if (!body.accountId || !body.ticketId || !body.action) {
+    if (!body.ticketId || !body.action) {
       return res
         .status(400)
-        .json({ error: "accountId, ticketId, dan action wajib diisi." });
+        .json({ error: "ticketId dan action wajib diisi." });
     }
 
     const result = await updateAccountTicketAction({
-      accountId: body.accountId,
+      accountId,
       ticketId: body.ticketId,
       action: body.action,
       subActivityId: body.subActivityId,
@@ -139,15 +128,11 @@ router.patch("/", async (req: Request, res: Response) => {
         .json({ error: result.error });
     }
 
-    const [accounts, rideStatuses] = await Promise.all([
-      listAccounts(),
-      getRideStatusesMap(),
-    ]);
+    const rideStatuses = await getRideStatusesMap();
     return res.status(200).json({
       ticket: result.ticket,
       activeTickets: result.activeTickets,
       historyTickets: result.historyTickets,
-      accounts,
       rideStatuses,
     });
   } catch {

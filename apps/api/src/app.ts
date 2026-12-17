@@ -26,6 +26,7 @@ app.set("trust proxy", 1)
 app.use(
     helmet({
         crossOriginResourcePolicy: { policy: "same-site" },
+        contentSecurityPolicy: false,
     })
 )
 
@@ -68,10 +69,23 @@ const visitorMutationRateLimiter = createRateLimiter({
     message: "Terlalu banyak permintaan dalam waktu singkat. Mohon coba sebentar lagi.",
 })
 
+const workerOcrRateLimiter = createRateLimiter({
+    windowMs: 5 * 60 * 1000,
+    max: 40,
+    message: "Terlalu banyak permintaan scan OCR dalam waktu singkat. Mohon tunggu sebentar atau gunakan Input Manual.",
+})
+
 app.use("/api/worker/auth/login", staffLoginRateLimiter)
 app.use("/api/admin/auth/login", staffLoginRateLimiter)
+app.use("/api/worker/ocr", workerOcrRateLimiter)
 app.use("/api/db/visitor-session/guest", visitorMutationRateLimiter)
+app.use("/api/db/accounts", visitorMutationRateLimiter)
 app.use("/api/db/tickets", visitorMutationRateLimiter)
+
+app.use("/api", (_req, res, next) => {
+    res.setHeader("Cache-Control", "private, no-store, no-cache, must-revalidate")
+    next()
+})
 
 app.use(express.json({ limit: "6mb" }))
 

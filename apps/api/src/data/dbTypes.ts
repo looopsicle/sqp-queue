@@ -186,7 +186,7 @@ export interface WorkerActivityRecord {
 
 export interface WorkerOcrResult {
   ok: boolean;
-  engine: "gemini-vision" | "tesseract-local" | "unreadable";
+  engine: "gemini-vision" | "paddle-ocr" | "tesseract-local" | "unreadable";
   fallbackToLocalOcr?: boolean | undefined;
   errorReason?: string | undefined;
   errorCode?:

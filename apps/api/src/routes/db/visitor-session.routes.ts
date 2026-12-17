@@ -5,10 +5,13 @@ import {
   ensureGuestAccountForSession,
   getAccountWithTickets,
   getRideStatusesMap,
-  listNonGuestAccounts,
   migrateGuestTicketsToAccount,
   upsertGoogleLinkedAccount,
 } from "../../lib/prismaDbStore.js";
+import {
+  VISITOR_GUEST_COOKIE_NAME,
+  VISITOR_USER_COOKIE_NAME,
+} from "../../middleware/requireVisitorAuth.js";
 import {
   generateSessionToken,
   hashSessionToken,
@@ -17,8 +20,7 @@ import {
 
 const router = Router();
 
-export const VISITOR_GUEST_COOKIE_NAME = "sqp_guest_session";
-export const VISITOR_USER_COOKIE_NAME = "sqp_visitor_user_session";
+export { VISITOR_GUEST_COOKIE_NAME, VISITOR_USER_COOKIE_NAME };
 const GUEST_SESSION_TTL_MS = 2 * 24 * 60 * 60 * 1000; // 2 days fixed from creation
 const USER_SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000; // 30 days for Google OAuth
 
@@ -89,10 +91,7 @@ async function resolveValidUserSession(req: Request) {
 router.get("/", async (req: Request, res: Response) => {
   try {
     const googleOAuthEnabled = isGoogleOAuthConfigured();
-    const [accounts, rideStatuses] = await Promise.all([
-      listNonGuestAccounts(),
-      getRideStatusesMap(),
-    ]);
+    const rideStatuses = await getRideStatusesMap();
 
     // 1. Check real UserSession cookie first
     const userSession = await resolveValidUserSession(req);
@@ -121,7 +120,7 @@ router.get("/", async (req: Request, res: Response) => {
             account: details.account,
             activeTickets: details.activeTickets,
             historyTickets: details.historyTickets,
-            accounts: await listNonGuestAccounts(),
+            accounts: [details.account],
             rideStatuses,
           });
         }
@@ -147,29 +146,9 @@ router.get("/", async (req: Request, res: Response) => {
         account: details.account,
         activeTickets: details.activeTickets,
         historyTickets: details.historyTickets,
-        accounts,
+        accounts: details.account ? [details.account] : [],
         rideStatuses,
       });
-    }
-
-    // 3. Fallback saved non-guest DB accountId when Google OAuth client isn't configured
-    const requestedAccountId =
-      typeof req.query.accountId === "string" ? req.query.accountId.trim() : "";
-    if (requestedAccountId && !requestedAccountId.startsWith("guest-")) {
-      const details = await getAccountWithTickets(requestedAccountId);
-      if (details.account && !details.account.isGuest) {
-        return res.status(200).json({
-          authenticated: true,
-          authMode: "google",
-          returningDevice: true,
-          googleOAuthEnabled,
-          account: details.account,
-          activeTickets: details.activeTickets,
-          historyTickets: details.historyTickets,
-          accounts,
-          rideStatuses,
-        });
-      }
     }
 
     return res.status(200).json({
@@ -177,7 +156,7 @@ router.get("/", async (req: Request, res: Response) => {
       authMode: null,
       returningDevice: false,
       googleOAuthEnabled,
-      accounts,
+      accounts: [],
       rideStatuses,
     });
   } catch (err) {
@@ -208,9 +187,8 @@ router.post("/guest", async (req: Request, res: Response) => {
         existing.rawToken,
         buildCookieOptions(req, remainingMs)
       );
-      const [details, accounts, rideStatuses] = await Promise.all([
+      const [details, rideStatuses] = await Promise.all([
         ensureGuestAccountForSession(existing.session.id),
-        listNonGuestAccounts(),
         getRideStatusesMap(),
       ]);
       return res.status(200).json({
@@ -223,7 +201,7 @@ router.post("/guest", async (req: Request, res: Response) => {
         account: details.account,
         activeTickets: details.activeTickets,
         historyTickets: details.historyTickets,
-        accounts,
+        accounts: details.account ? [details.account] : [],
         rideStatuses,
       });
     }
@@ -245,9 +223,8 @@ router.post("/guest", async (req: Request, res: Response) => {
       buildCookieOptions(req, GUEST_SESSION_TTL_MS)
     );
 
-    const [details, accounts, rideStatuses] = await Promise.all([
+    const [details, rideStatuses] = await Promise.all([
       ensureGuestAccountForSession(created.id),
-      listNonGuestAccounts(),
       getRideStatusesMap(),
     ]);
 
@@ -261,7 +238,7 @@ router.post("/guest", async (req: Request, res: Response) => {
       account: details.account,
       activeTickets: details.activeTickets,
       historyTickets: details.historyTickets,
-      accounts,
+      accounts: details.account ? [details.account] : [],
       rideStatuses,
     });
   } catch (err) {
@@ -345,20 +322,9 @@ router.post("/google", async (req: Request, res: Response) => {
         providerAccountId: googleUser.providerAccountId,
       });
       targetAccountId = linkedAcc.id;
-    } else if (typeof body.accountId === "string" && body.accountId.trim()) {
-      const existingAcc = await prisma.account.findUnique({
-        where: { id: body.accountId.trim() },
-        select: { id: true, isGuest: true },
-      });
-      if (!existingAcc || existingAcc.isGuest) {
-        return res
-          .status(404)
-          .json({ error: "Akun Google tidak ditemukan di database." });
-      }
-      targetAccountId = existingAcc.id;
     } else {
-      return res.status(400).json({
-        error: "Google idToken atau accountId wajib disertakan.",
+      return res.status(403).json({
+        error: "Login Google tidak diaktifkan.",
       });
     }
 
@@ -381,9 +347,8 @@ router.post("/google", async (req: Request, res: Response) => {
       res.clearCookie(VISITOR_GUEST_COOKIE_NAME, buildCookieOptions(req));
     }
 
-    const [details, accounts, rideStatuses] = await Promise.all([
+    const [details, rideStatuses] = await Promise.all([
       getAccountWithTickets(targetAccountId),
-      listNonGuestAccounts(),
       getRideStatusesMap(),
     ]);
 
@@ -395,7 +360,7 @@ router.post("/google", async (req: Request, res: Response) => {
       account: details.account,
       activeTickets: details.activeTickets,
       historyTickets: details.historyTickets,
-      accounts,
+      accounts: details.account ? [details.account] : [],
       rideStatuses,
     });
   } catch (err) {

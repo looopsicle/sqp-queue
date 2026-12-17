@@ -42,7 +42,7 @@ import {
 } from "../components/visitor/VisitorOnboardingScreens";
 import { HomeTicketCarousel } from "../components/visitor/HomeTicketCarousel";
 import { AdventureRopesQueuesHub } from "../components/visitor/AdventureRopesQueuesHub";
-import { isAttractionVisible } from "../lib/featureFlags";
+import { HIDE_ACCOUNT_DATA, isAttractionVisible } from "../lib/featureFlags";
 import {
   BrowserNotifPermissionState,
   getBrowserNotificationPermission,
@@ -224,7 +224,6 @@ export default function VisitorPortalApp() {
     string | null
   >(null);
   const [showUseTicketModal, setShowUseTicketModal] = useState(false);
-  const [showLogoutModal, setShowLogoutModal] = useState(false);
   const [showProfileSavedModal, setShowProfileSavedModal] = useState(false);
   const [showPasswordSuccessModal, setShowPasswordSuccessModal] =
     useState(false);
@@ -1079,31 +1078,6 @@ export default function VisitorPortalApp() {
     } finally {
       setIsAuthLoading(false);
     }
-  };
-
-  const handleLogoutConfirm = async () => {
-    setShowLogoutModal(false);
-    try {
-      await fetch("/api/db/visitor-session/logout", {
-        method: "POST",
-        credentials: "include",
-      });
-    } catch {
-      // Clear local state regardless
-    }
-    try {
-      window.localStorage.removeItem("sqp_active_account_id");
-    } catch {
-      // Ignore storage error
-    }
-    setCurrentAccountId("");
-    setTickets([]);
-    setHistoryTickets([]);
-    setSelectedTicketId("");
-    setReadyTicketId(null);
-    setSelectedRopesSubActivity(null);
-    setProfileSubView("main");
-    setActiveScreen("login");
   };
 
   // Worker QR Claim Handlers (SQP Express & Roll Glider)
@@ -2876,38 +2850,40 @@ export default function VisitorPortalApp() {
           {isProfileMain && (
             <div className="space-y-3.5">
               {/* Menu 1: Temporary Guest Account Data */}
-              <button
-                type="button"
-                onClick={() => {
-                  setEditProfileDraft(userProfile);
-                  setEditFieldErrors({});
-                  setProfileSubView("account-data");
-                }}
-                className="w-full bg-white hover:bg-[#F5FAF2] border border-[#D8E7D2] rounded-[22px] p-4 flex items-center justify-between transition-colors cursor-pointer text-left shadow-2xs"
-              >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-[44px] h-[44px] rounded-[14px] bg-[#EDF6E9] flex items-center justify-center shrink-0">
-                    <img
-                      src="/assets/visitor/icon-account-data.svg"
-                      alt=""
-                      className="w-[21px] h-[21px]"
-                    />
+              {!HIDE_ACCOUNT_DATA && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditProfileDraft(userProfile);
+                    setEditFieldErrors({});
+                    setProfileSubView("account-data");
+                  }}
+                  className="w-full bg-white hover:bg-[#F5FAF2] border border-[#D8E7D2] rounded-[22px] p-4 flex items-center justify-between transition-colors cursor-pointer text-left shadow-2xs"
+                >
+                  <div className="flex items-center gap-3.5">
+                    <div className="w-[44px] h-[44px] rounded-[14px] bg-[#EDF6E9] flex items-center justify-center shrink-0">
+                      <img
+                        src="/assets/visitor/icon-account-data.svg"
+                        alt=""
+                        className="w-[21px] h-[21px]"
+                      />
+                    </div>
+                    <div>
+                      <p className="font-bold text-[15px] text-[#263B29]">
+                        {copy.profile.accountDataTitle}
+                      </p>
+                      <p className="text-[12px] text-[#6B665C]">
+                        {copy.profile.accountDataSub}
+                      </p>
+                    </div>
                   </div>
-                  <div>
-                    <p className="font-bold text-[15px] text-[#263B29]">
-                      {copy.profile.accountDataTitle}
-                    </p>
-                    <p className="text-[12px] text-[#6B665C]">
-                      {copy.profile.accountDataSub}
-                    </p>
-                  </div>
-                </div>
-                <img
-                  src="/assets/visitor/icon-chevron-green.svg"
-                  alt=""
-                  className="w-[18px] h-[18px]"
-                />
-              </button>
+                  <img
+                    src="/assets/visitor/icon-chevron-green.svg"
+                    alt=""
+                    className="w-[18px] h-[18px]"
+                  />
+                </button>
+              )}
 
               {/* Menu 2: Ticket History (Figma 633:7703 akar-icons:history) */}
               <button
@@ -2940,40 +2916,6 @@ export default function VisitorPortalApp() {
                 </div>
                 <img
                   src="/assets/visitor/icon-chevron-green.svg"
-                  alt=""
-                  className="w-[18px] h-[18px]"
-                />
-              </button>
-
-              {/* Menu 3: Logout / Exit Guest Session */}
-              <button
-                type="button"
-                onClick={() => setShowLogoutModal(true)}
-                className="w-full bg-white hover:bg-[#FFF5F5] border border-[#E8EFD9] rounded-[22px] p-4 flex items-center justify-between transition-colors cursor-pointer text-left shadow-2xs"
-              >
-                <div className="flex items-center gap-3.5">
-                  <div className="w-[44px] h-[44px] rounded-[14px] bg-[#FDECE9] flex items-center justify-center shrink-0">
-                    <img
-                      src="/assets/visitor/icon-logout.svg"
-                      alt=""
-                      className="w-[21px] h-[21px]"
-                    />
-                  </div>
-                  <div>
-                    <p className="font-bold text-[15px] text-[#C94B3C]">
-                      {authMode === "guest"
-                        ? copy.profile.logoutGuestTitle
-                        : copy.profile.logoutTitle}
-                    </p>
-                    <p className="text-[12px] text-[#6B665C]">
-                      {authMode === "guest"
-                        ? copy.profile.logoutGuestSub
-                        : copy.profile.logoutSub}
-                    </p>
-                  </div>
-                </div>
-                <img
-                  src="/assets/visitor/icon-chevron-red.svg"
                   alt=""
                   className="w-[18px] h-[18px]"
                 />
@@ -3023,7 +2965,7 @@ export default function VisitorPortalApp() {
           )}
 
           {/* Account Data Standalone Screen (Figma 420:569) */}
-          {profileSubView === "account-data" && (
+          {!HIDE_ACCOUNT_DATA && profileSubView === "account-data" && (
             <div className="space-y-4">
               {/* Standalone Header (420:570..420:575) */}
               <div className="flex items-center gap-3.5">
@@ -3141,21 +3083,6 @@ export default function VisitorPortalApp() {
                 {copy.profile.changePassword}
               </button>
 
-              {/* Full-Width Logout Button (Figma 420:612 & 420:613) */}
-              <button
-                type="button"
-                onClick={() => setShowLogoutModal(true)}
-                className="w-full min-h-[54px] bg-[#FFF5F5] hover:bg-[#fde9e9] border border-[#F5C6C0] text-[#C94B3C] font-bold text-[15px] rounded-full flex items-center justify-center gap-2 transition-colors cursor-pointer"
-              >
-                <img
-                  src="/assets/visitor/icon-logout.svg"
-                  alt=""
-                  aria-hidden="true"
-                  className="w-5 h-5 shrink-0"
-                />
-                <span>{copy.profile.logoutTitle}</span>
-              </button>
-
               <p className="text-center text-[11.5px] text-[#6B665C] pt-1">
                 {copy.profile.securityNote}
               </p>
@@ -3163,7 +3090,7 @@ export default function VisitorPortalApp() {
           )}
 
           {/* Edit Account Data Standalone Screen (Figma 420:623) */}
-          {profileSubView === "edit-profile" && (
+          {!HIDE_ACCOUNT_DATA && profileSubView === "edit-profile" && (
             <form
               noValidate
               aria-labelledby="edit-profile-heading"
@@ -3418,7 +3345,7 @@ export default function VisitorPortalApp() {
           )}
 
           {/* Change Password Standalone Screen */}
-          {profileSubView === "change-password" && (
+          {!HIDE_ACCOUNT_DATA && profileSubView === "change-password" && (
             <form
               noValidate
               aria-labelledby="change-password-heading"
@@ -3785,7 +3712,10 @@ export default function VisitorPortalApp() {
               </button>
               <button
                 type="button"
-                onClick={() => setShowLogoutModal(true)}
+                onClick={() => {
+                  setProfileSubView("main");
+                  setActiveScreen("profile");
+                }}
                 className="bg-white/10 hover:bg-white/20 text-white font-bold text-[12px] px-3.5 py-1.5 rounded-full cursor-pointer transition-colors"
               >
                 {isSyncingDb ? "..." : holderDisplayName}
@@ -4624,54 +4554,6 @@ export default function VisitorPortalApp() {
             )}
           </div>
         )}
-      </ModalDialog>
-
-      {/* 6. Logout Confirmation Modal (Figma 420:751) */}
-      <ModalDialog
-        open={showLogoutModal}
-        onClose={() => setShowLogoutModal(false)}
-        ariaLabelledBy="logout-modal-title"
-        className="bg-white w-full max-w-[350px] rounded-[34px] p-7 text-center shadow-2xl"
-      >
-        <div className="mx-auto w-[54px] h-[54px] rounded-full bg-[#FDECE9] flex items-center justify-center mb-3">
-          <img
-            src="/assets/visitor/icon-logout.svg"
-            alt=""
-            className="w-6 h-6"
-          />
-        </div>
-        <h1
-          id="logout-modal-title"
-          className="font-extrabold text-[22px] text-[#263B29]"
-        >
-          {authMode === "guest"
-            ? copy.profile.logoutModalGuestTitle
-            : copy.profile.logoutModalTitle}
-        </h1>
-        <p className="text-[14px] text-[#6B665C] mt-2 leading-snug">
-          {authMode === "guest"
-            ? copy.profile.logoutModalGuestBody
-            : copy.profile.logoutModalBody(userProfile.username)}
-        </p>
-        <div className="mt-6 grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            autoFocus
-            onClick={() => setShowLogoutModal(false)}
-            className="min-h-[48px] bg-[#E8EFD9] hover:bg-[#dce6c4] text-[#263B29] font-bold text-[15px] rounded-full cursor-pointer"
-          >
-            {copy.profile.cancel}
-          </button>
-          <button
-            type="button"
-            onClick={() => {
-              void handleLogoutConfirm();
-            }}
-            className="min-h-[48px] bg-[#C94B3C] hover:bg-[#b53e30] text-white font-bold text-[15px] rounded-full cursor-pointer"
-          >
-            {copy.profile.logoutModalConfirm}
-          </button>
-        </div>
       </ModalDialog>
 
       {/* 7. Account Data Saved Confirmation Modal (Figma 420:763) */}

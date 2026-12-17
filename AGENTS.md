@@ -15,7 +15,8 @@
   - `apps/api/src/middleware/requireUser.ts`
 
 ## 2. Visitor Portal Rules
-- **No Google OAuth in Visitor UI:** Per SQP IT Lead direction, do not add Google OAuth sign-in to Visitor UI; use 48-hour temporary random Guest accounts (`Tamu #XXXX`, editable in Profile) with direct `?claim=` QR onboarding and immediate Notifications + Camera permission prompts.
+- **No Google OAuth in Visitor UI:** Per SQP IT Lead direction, do not add Google OAuth sign-in to Visitor UI; use 48-hour temporary random Guest accounts (`Tamu #XXXX`) with direct `?claim=` QR onboarding and immediate Notifications + Camera permission prompts.
+- **Hide Account Data & No Guest Logout UI:** Keep `Data Akun` (and its `account-data`, `edit-profile`, `change-password` sub-views) hidden non-destructively via `HIDE_ACCOUNT_DATA = true` in `apps/web/src/lib/featureFlags.ts`, and keep `Akhiri Sesi Tamu` / guest logout UI removed from `apps/web/src/app/page.tsx`.
 - **Terminology & History:** Always use **`Redeemed`** (never `"Confirmed"` / `"Terkonfirmasi"`) on visitor tickets. Keep `My History` cards clickable to reopen full `Redeemed` ticket metadata (`usedAt`, `calledAt`, `joinedQueueAt`, `bundlingName`, and completed sub-activities).
 - **Live Queue & Wait Estimates:** Always serve live PostgreSQL queue counts and batch-based wait time estimates (`BUKA` live estimate, `JEDA` on hold, `TUTUP` closed). Re-joining a queue after `CALLED -> MISSED` must update `VisitorTicket.queuePosition` to the newly assigned queue number.
 
@@ -26,10 +27,17 @@
 ## 4. Worker & Super Admin Anti-Fraud & Operations
 - **Manual-Only Bundling & Sync:** Bundling tickets accept manual text input only (`Tanpa OCR`, blank POS receipt auto-generates `BNDL-XXXX`) and sync to Super Admin (`/admin/tickets`, `/admin/activities`, CSV exports).
 - **Anti-Cheat Input Source Tracking:** Enforce server-side `creationSource` (`POS_OCR`, `POS_MANUAL`, `BUNDLING_MANUAL`, `ADMIN_MANUAL`) via one-time OCR verification in `apps/api/src/routes/worker/index.ts` and display it in Super Admin so manually typed receipts cannot spoof OCR scans.
+- **Hardened Gemini VLM OCR + Pluggable Backup:** `apps/api/src/lib/workerOcrService.ts` uses Gemini Vision as primary (`GEMINI_API_KEY` sent via `x-goog-api-key` header, model configured via `GEMINI_OCR_MODEL`, defaulting to `gemini-3.5-flash`) with 5 MB / MIME validation and `/api/worker/ocr` rate limiting (`40 req / 5 min`). Keep `OCR_FALLBACK_PROVIDER` (`tesseract` | `paddleocr` | `none`) and `PADDLE_OCR_ENDPOINT` pluggable.
 - **Staff Password Policy:** Newly created staff (`POST /api/admin/staff`) default to `mustChangePassword: true` and must change their password on first Worker login; keep seeded demo accounts at `mustChangePassword: false`.
 - **Worker Sign-Out & Auto-Reset:** Worker sign-out requires selecting a reason and emits an unread `STAFF_SIGNOUT` alert to Super Admin. Active `AVAILABLE` QR screens auto-confirm with a checkmark and return to new-ticket creation when `AVAILABLE -> CLAIMED` is detected.
 
-## 5. Git, Shell & Local Environment
+## 5. API Security & Headers
+- **`/api/db/*` Auth & Caller Scoping:** `apps/api/src/routes/db/accounts.routes.ts` and `tickets.routes.ts` must enforce `requireVisitorAuth` (`apps/api/src/middleware/requireVisitorAuth.ts`) and scope reads/mutations strictly to `req.visitorAccountId` (never return `listAccounts()`, never honor foreign `accountId` query/body parameters, keep `action === "switch"` disabled at `403`, and force `bypassPassword: false`). `worker-qr.routes.ts` must enforce `requireStaffAuth` (`GET` scoped to `req.staff.assignedAttractionId`) and `requireQrCapableStaff` (`POST`).
+- **Atomic Claim & Redemption:** Keep `claimWorkerQrToAccount` and `updateAccountTicketAction` (`use_ticket`) in `apps/api/src/lib/prismaDbStore.ts` using conditional `updateMany` inside `prisma.$transaction` so concurrent requests cannot double-claim or double-redeem.
+- **Security Headers & Cache Isolation:** Preserve `poweredByHeader: false`, security headers (`Strict-Transport-Security`, `X-Frame-Options: DENY`, `X-Content-Type-Options: nosniff`, `Referrer-Policy`, `Permissions-Policy`, `Content-Security-Policy` with dev-only `'unsafe-eval'`), and `Cache-Control: private, no-store, no-cache, must-revalidate` across `apps/web/next.config.mjs`, `apps/web/src/app/api/[...path]/route.ts`, and `apps/api/src/app.ts`.
+
+## 6. Git, Shell & Local Environment
 - Keep changes local; **do not** run `git commit` or `git push` unless the user explicitly verifies and requests it.
 - Do not start Cloudflare Tunnel (`cloudflared`) unless the user asks for it.
+- On Linux, if `package-lock.json` was generated on Windows and Turbopack hangs on `@tailwindcss/oxide-wasm32-wasi`, install `@tailwindcss/oxide-linux-x64-gnu` with `--no-save --no-package-lock`.
 - Note Windows PowerShell 5.1 does not support `&&` / `||` chaining — use `;` and check `$LASTEXITCODE`.
