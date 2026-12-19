@@ -11,7 +11,7 @@
 Upgraded the Worker POS receipt OCR pipeline (`POST /api/worker/ocr`) for reliability, configurable model selection, and backup OCR extensibility:
 
 - **Configurable Gemini Vision Primary (`apps/api/src/lib/workerOcrService.ts`):**
-  - Model is configurable via `GEMINI_OCR_MODEL` (defaults to `gemini-3.5-flash`).
+  - Model is configurable via `GEMINI_OCR_MODEL` (defaults to `gemini-3.5-flash-lite`), with optional secondary Gemini fallback via `GEMINI_OCR_FALLBACK_MODEL` (defaults to `gemini-3-flash-preview`; set to `none` to disable).
   - Sends `GEMINI_API_KEY` via the `x-goog-api-key` HTTP header instead of a URL query parameter.
   - Enforces a strict `responseSchema` (`GEMINI_RECEIPT_RESPONSE_SCHEMA`) and updated prompt for Indonesian and English SQP thermal POS receipts (`Order Number` / `No. Struk`, `Order Ref`, `Dewasa`/`Anak` split, multi-line quantity summation, ignoring promo/tax lines).
   - Validates uploaded receipt data URLs via `validateReceiptImageDataUrl` (allowed MIME types: `image/jpeg`, `image/png`, `image/webp`, `image/heic`, `image/heif`; max decoded payload size: **5 MB**).
@@ -25,7 +25,8 @@ Upgraded the Worker POS receipt OCR pipeline (`POST /api/worker/ocr`) for reliab
 - **Environment Template (`apps/api/.env.example`):**
   ```env
   GEMINI_API_KEY=""
-  GEMINI_OCR_MODEL="gemini-3.5-flash"
+  GEMINI_OCR_MODEL="gemini-3.5-flash-lite"
+  GEMINI_OCR_FALLBACK_MODEL="gemini-3-flash-preview"
   OCR_FALLBACK_PROVIDER="tesseract" # options: tesseract | paddleocr | none
   PADDLE_OCR_ENDPOINT=""            # e.g. http://127.0.0.1:8866/ocr
   PADDLE_OCR_API_KEY=""
@@ -88,7 +89,8 @@ Addressed the findings from the `sqp.pradita.site` security audits:
      - `FRONTEND_URL="https://yourdomain.com"`
      - `DATABASE_URL="postgresql://postgres:<STRONG_PASSWORD>@localhost:5432/sqp_queue?schema=public"`
      - `GEMINI_API_KEY="<YOUR_GEMINI_KEY>"`
-     - `GEMINI_OCR_MODEL="gemini-3.5-flash"`
+     - `GEMINI_OCR_MODEL="gemini-3.5-flash-lite"`
+     - `GEMINI_OCR_FALLBACK_MODEL="gemini-3-flash-preview"`
      - `OCR_FALLBACK_PROVIDER="tesseract"` (or `"paddleocr"` with `PADDLE_OCR_ENDPOINT`)
 2. **Linux Native Tailwind Oxide Binary:**
    - Because `package-lock.json` was originally generated on Windows, installing on Linux may fall back to `@tailwindcss/oxide-wasm32-wasi` and cause Turbopack builds to hang. If that occurs on Ubuntu/Linux, install the native binary:

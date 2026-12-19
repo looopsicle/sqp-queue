@@ -126,7 +126,8 @@ export function parseStrictReceiptText(
 export type BackupOcrProvider = "tesseract" | "paddleocr" | "none";
 
 const MAX_OCR_IMAGE_BYTES = 5 * 1024 * 1024;
-const DEFAULT_GEMINI_OCR_MODEL = "gemini-3.5-flash";
+const DEFAULT_GEMINI_OCR_MODEL = "gemini-3.5-flash-lite";
+const DEFAULT_GEMINI_OCR_FALLBACK_MODEL = "gemini-3-flash-preview";
 
 interface ValidatedReceiptImage {
   mimeType: string;
@@ -192,6 +193,20 @@ function resolveGeminiOcrModel(): string {
   return configured;
 }
 
+function resolveGeminiOcrFallbackModel(primaryModel: string): string | null {
+  const raw = process.env.GEMINI_OCR_FALLBACK_MODEL;
+  const configured = raw === undefined ? DEFAULT_GEMINI_OCR_FALLBACK_MODEL : raw.trim();
+  if (!configured || configured.toLowerCase() === "none") {
+    return null;
+  }
+  if (!/^[a-zA-Z0-9._-]+$/.test(configured)) {
+    return DEFAULT_GEMINI_OCR_FALLBACK_MODEL === primaryModel
+      ? null
+      : DEFAULT_GEMINI_OCR_FALLBACK_MODEL;
+  }
+  return configured === primaryModel ? null : configured;
+}
+
 export function resolveBackupOcrProvider(): BackupOcrProvider {
   const configured = (process.env.OCR_FALLBACK_PROVIDER || "tesseract")
     .trim()
@@ -241,17 +256,21 @@ const GEMINI_RECEIPT_RESPONSE_SCHEMA = {
 
 async function callGeminiVisionReceiptOcr(
   image: ValidatedReceiptImage,
-  expectedAttractionId: WorkerQrAttractionId
+  expectedAttractionId: WorkerQrAttractionId,
+  model: string
 ): Promise<
-  | { kind: "ok"; data: GeminiExtractedSchema }
-  | { kind: "fallback"; reason: string }
+  | { kind: "ok"; data: GeminiExtractedSchema; model: string }
+  | { kind: "fallback"; reason: string; missingKey?: boolean }
 > {
   const apiKey = (process.env.GEMINI_API_KEY || "").trim();
   if (!apiKey) {
-    return { kind: "fallback", reason: "GEMINI_API_KEY not configured" };
+    return {
+      kind: "fallback",
+      reason: "GEMINI_API_KEY not configured",
+      missingKey: true,
+    };
   }
 
-  const model = resolveGeminiOcrModel();
   const prompt = [
     "You are inspecting a thermal POS ticket receipt for Scientia Square Park (SQP) in Indonesian or English.",
     `The staff portal currently expects ride: ${expectedAttractionId}.`,
@@ -316,7 +335,7 @@ async function callGeminiVisionReceiptOcr(
     }
 
     const parsed = JSON.parse(rawJsonText) as GeminiExtractedSchema;
-    return { kind: "ok", data: parsed };
+    return { kind: "ok", data: parsed, model };
   } catch (err) {
     return {
       kind: "fallback",
@@ -635,10 +654,30 @@ export async function analyzeWorkerReceiptOcr(input: {
       };
     }
 
-    const geminiRes = await callGeminiVisionReceiptOcr(
+    const primaryModel = resolveGeminiOcrModel();
+    let geminiRes = await callGeminiVisionReceiptOcr(
       validated.image,
-      input.expectedAttractionId
+      input.expectedAttractionId,
+      primaryModel
     );
+    let combinedGeminiReason = geminiRes.kind === "fallback" ? geminiRes.reason : "";
+
+    if (geminiRes.kind === "fallback" && !geminiRes.missingKey) {
+      const fallbackModel = resolveGeminiOcrFallbackModel(primaryModel);
+      if (fallbackModel) {
+        const secondaryRes = await callGeminiVisionReceiptOcr(
+          validated.image,
+          input.expectedAttractionId,
+          fallbackModel
+        );
+        if (secondaryRes.kind === "ok") {
+          geminiRes = secondaryRes;
+        } else {
+          combinedGeminiReason = `${geminiRes.reason}; ${secondaryRes.reason}`;
+        }
+      }
+    }
+
     if (geminiRes.kind === "ok") {
       const d = geminiRes.data;
       const detected: AttractionId | "unknown" =
@@ -688,7 +727,7 @@ export async function analyzeWorkerReceiptOcr(input: {
         ok: false,
         engine: "tesseract-local",
         fallbackToLocalOcr: true,
-        errorReason: `${geminiRes.reason}; ${paddleRes.reason}`,
+        errorReason: `${combinedGeminiReason}; ${paddleRes.reason}`,
         detectedAttractionId: "unknown",
         confidence: 0,
       };
@@ -699,7 +738,7 @@ export async function analyzeWorkerReceiptOcr(input: {
         ok: false,
         engine: "tesseract-local",
         fallbackToLocalOcr: true,
-        errorReason: geminiRes.reason,
+        errorReason: combinedGeminiReason,
         detectedAttractionId: "unknown",
         confidence: 0,
       };
@@ -709,7 +748,7 @@ export async function analyzeWorkerReceiptOcr(input: {
       ok: false,
       engine: "unreadable",
       errorCode: "UNREADABLE",
-      errorReason: `Gemini OCR gagal (${geminiRes.reason}) dan fallback OCR dinonaktifkan. Silakan foto ulang atau gunakan Input Manual.`,
+      errorReason: `Gemini OCR gagal (${combinedGeminiReason}) dan fallback OCR dinonaktifkan. Silakan foto ulang atau gunakan Input Manual.`,
       detectedAttractionId: "unknown",
       confidence: 0,
     };

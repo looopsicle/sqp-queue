@@ -79,14 +79,6 @@ const nextConfig = {
     "localhost",
     "127.0.0.1",
   ],
-  turbopack: {
-    rules: {
-      "*.css": {
-        loaders: ["@tailwindcss/turbopack"],
-        as: "*.css",
-      },
-    },
-  },
 };
 
 export default nextConfig;
