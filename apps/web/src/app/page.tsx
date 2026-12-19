@@ -119,21 +119,155 @@ function detectDeviceProfile(): DeviceProfile {
   return { category, isTouch, width };
 }
 
+const VISITOR_NAV_STORAGE_KEY = "sqp_visitor_nav_state";
+
+const VALID_ACTIVE_SCREENS = new Set<ActiveScreen>([
+  "login",
+  "onboarding",
+  "ticket-ready",
+  "home",
+  "attraction-detail",
+  "ropes-queues",
+  "ticket-queue",
+  "tickets",
+  "profile",
+]);
+
+const VALID_ATTRACTION_IDS = new Set<AttractionId>([
+  "sqp-express",
+  "wall-climbing",
+  "adventure-ropes",
+]);
+
+interface PersistedVisitorNavState {
+  activeScreen: ActiveScreen;
+  selectedAttractionId: AttractionId;
+  selectedTicketId: string;
+  readyTicketId: string | null;
+  ticketsTab: "my-tickets" | "my-history";
+  selectedRopesSubActivity: {
+    id: "kiddy-rope" | "rope-course" | "roll-glider";
+    name: string;
+    code: string;
+  } | null;
+  profileSubView: ProfileSubView;
+}
+
+function readPersistedVisitorNavState(): Partial<PersistedVisitorNavState> | null {
+  if (typeof window === "undefined") return null;
+  let stored: Partial<PersistedVisitorNavState> = {};
+  try {
+    const raw = window.sessionStorage.getItem(VISITOR_NAV_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<PersistedVisitorNavState>;
+      if (parsed && typeof parsed === "object") {
+        stored = parsed;
+      }
+    }
+  } catch {
+    stored = {};
+  }
+
+  try {
+    const params = new URLSearchParams(window.location.search);
+    const viewParam = params.get("view") as ActiveScreen | null;
+    if (viewParam && VALID_ACTIVE_SCREENS.has(viewParam)) {
+      stored.activeScreen = viewParam;
+    }
+    const attrParam = params.get("attraction") as AttractionId | null;
+    if (attrParam && VALID_ATTRACTION_IDS.has(attrParam)) {
+      stored.selectedAttractionId = attrParam;
+    }
+    const ticketParam = params.get("ticket");
+    if (ticketParam) {
+      stored.selectedTicketId = ticketParam;
+    }
+    const tabParam = params.get("tab");
+    if (tabParam === "my-tickets" || tabParam === "my-history") {
+      stored.ticketsTab = tabParam;
+    }
+  } catch {
+    // Ignore URL parsing errors
+  }
+
+  return Object.keys(stored).length > 0 ? stored : null;
+}
+
+function writePersistedVisitorNavState(state: PersistedVisitorNavState): void {
+  if (typeof window === "undefined") return;
+  try {
+    window.sessionStorage.setItem(
+      VISITOR_NAV_STORAGE_KEY,
+      JSON.stringify(state)
+    );
+  } catch {
+    // Ignore storage quota/privacy errors
+  }
+
+  try {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("claim") || url.searchParams.has("qr")) {
+      return;
+    }
+    if (state.activeScreen === "home") {
+      url.searchParams.delete("view");
+      url.searchParams.delete("ticket");
+      url.searchParams.delete("attraction");
+      url.searchParams.delete("tab");
+    } else {
+      url.searchParams.set("view", state.activeScreen);
+      if (
+        (state.activeScreen === "ticket-queue" ||
+          state.activeScreen === "ropes-queues") &&
+        state.selectedTicketId
+      ) {
+        url.searchParams.set("ticket", state.selectedTicketId);
+      } else {
+        url.searchParams.delete("ticket");
+      }
+      if (state.activeScreen === "attraction-detail") {
+        url.searchParams.set("attraction", state.selectedAttractionId);
+      } else {
+        url.searchParams.delete("attraction");
+      }
+      if (state.activeScreen === "tickets") {
+        url.searchParams.set("tab", state.ticketsTab);
+      } else {
+        url.searchParams.delete("tab");
+      }
+    }
+    const nextSearch = url.searchParams.toString();
+    const nextUrl = `${url.pathname}${nextSearch ? `?${nextSearch}` : ""}${url.hash}`;
+    const currentUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (nextUrl !== currentUrl) {
+      window.history.replaceState({}, "", nextUrl);
+    }
+  } catch {
+    // Ignore history errors
+  }
+}
+
 function buildCompactThreeQueueNodes(ticket: VisitorTicket): string[] {
-  const existing = ticket.queueNodes;
-  if (existing.length >= 3) {
-    return existing.slice(-3);
+  const nodes = Array.isArray(ticket.queueNodes)
+    ? ticket.queueNodes.filter(Boolean)
+    : [];
+  if (nodes.length === 0) {
+    return ["YOU"];
   }
-  const pos = ticket.queuePosition || "B2N10";
-  const match = pos.match(/^([A-Z0-9]+?)(\d+)$/);
-  if (match) {
-    const prefix = match[1];
-    const num = parseInt(match[2], 10);
-    const pad = (n: number) =>
-      `${prefix}${String(Math.max(1, n)).padStart(match[2].length, "0")}`;
-    return [pad(num - 2), pad(num - 1), "YOU"];
+  if (nodes.length <= 3) {
+    return nodes;
   }
-  return ["B2N08", "B2N09", "YOU"];
+  const youIdx = nodes.indexOf("YOU");
+  if (youIdx === -1) {
+    return nodes.slice(-3);
+  }
+  if (youIdx === 0) {
+    return nodes.slice(0, 3);
+  }
+  if (youIdx === nodes.length - 1) {
+    return nodes.slice(-3);
+  }
+  return nodes.slice(youIdx - 1, youIdx + 2);
 }
 
 export default function VisitorPortalApp() {
@@ -515,6 +649,8 @@ export default function VisitorPortalApp() {
 
         let activeAccountId = "";
         let isAuthed = false;
+        let loadedActiveTickets: VisitorTicket[] = [];
+        let loadedHistoryTickets: VisitorTicket[] = [];
 
         if (sessionRes.ok) {
           const sessionData = await sessionRes.json();
@@ -522,6 +658,12 @@ export default function VisitorPortalApp() {
           if (sessionData.authenticated && sessionData.account?.id) {
             isAuthed = true;
             activeAccountId = sessionData.account.id;
+            loadedActiveTickets = Array.isArray(sessionData.activeTickets)
+              ? (sessionData.activeTickets as VisitorTicket[])
+              : [];
+            loadedHistoryTickets = Array.isArray(sessionData.historyTickets)
+              ? (sessionData.historyTickets as VisitorTicket[])
+              : [];
           }
         }
 
@@ -602,7 +744,61 @@ export default function VisitorPortalApp() {
         }
 
         if (!cancelled) {
-          setActiveScreen(isAuthed ? "home" : "login");
+          if (isAuthed) {
+            const savedNav = readPersistedVisitorNavState();
+            const allTickets = [...loadedActiveTickets, ...loadedHistoryTickets];
+            const restoredAttraction =
+              savedNav?.selectedAttractionId &&
+              VALID_ATTRACTION_IDS.has(savedNav.selectedAttractionId) &&
+              isAttractionVisible(savedNav.selectedAttractionId)
+                ? savedNav.selectedAttractionId
+                : "sqp-express";
+            const hasSavedTicket = Boolean(
+              savedNav?.selectedTicketId &&
+                allTickets.some((t) => t.id === savedNav.selectedTicketId)
+            );
+            const hasReadyTicket = Boolean(
+              savedNav?.readyTicketId &&
+                loadedActiveTickets.some((t) => t.id === savedNav.readyTicketId)
+            );
+            const restoredProfileSubView: ProfileSubView =
+              !HIDE_ACCOUNT_DATA && savedNav?.profileSubView
+                ? savedNav.profileSubView
+                : "main";
+            const restoredTab: "my-tickets" | "my-history" =
+              savedNav?.ticketsTab === "my-history" ? "my-history" : "my-tickets";
+
+            setSelectedAttractionId(restoredAttraction);
+            setTicketsTab(restoredTab);
+            setProfileSubView(restoredProfileSubView);
+            if (hasSavedTicket && savedNav?.selectedTicketId) {
+              setSelectedTicketId(savedNav.selectedTicketId);
+            }
+            if (hasReadyTicket && savedNav?.readyTicketId) {
+              setReadyTicketId(savedNav.readyTicketId);
+            }
+            if (savedNav?.selectedRopesSubActivity) {
+              setSelectedRopesSubActivity(savedNav.selectedRopesSubActivity);
+            }
+
+            let nextScreen: ActiveScreen =
+              savedNav?.activeScreen && VALID_ACTIVE_SCREENS.has(savedNav.activeScreen)
+                ? savedNav.activeScreen
+                : "home";
+            if (nextScreen === "login" || nextScreen === "onboarding") {
+              nextScreen = "home";
+            } else if (
+              (nextScreen === "ticket-queue" || nextScreen === "ropes-queues") &&
+              !hasSavedTicket
+            ) {
+              nextScreen = "tickets";
+            } else if (nextScreen === "ticket-ready" && !hasReadyTicket) {
+              nextScreen = "tickets";
+            }
+            setActiveScreen(nextScreen);
+          } else {
+            setActiveScreen("login");
+          }
           setSessionChecked(true);
           void syncAvailableWorkerQrs();
         }
@@ -628,6 +824,31 @@ export default function VisitorPortalApp() {
       }
     };
   }, []);
+
+  useEffect(() => {
+    if (!sessionChecked || !currentAccountId || activeScreen === "login") {
+      return;
+    }
+    writePersistedVisitorNavState({
+      activeScreen,
+      selectedAttractionId,
+      selectedTicketId,
+      readyTicketId,
+      ticketsTab,
+      selectedRopesSubActivity,
+      profileSubView: HIDE_ACCOUNT_DATA ? "main" : profileSubView,
+    });
+  }, [
+    sessionChecked,
+    currentAccountId,
+    activeScreen,
+    selectedAttractionId,
+    selectedTicketId,
+    readyTicketId,
+    ticketsTab,
+    selectedRopesSubActivity,
+    profileSubView,
+  ]);
 
   // Background Live Sync with Worker operational status (BUKA / JEDA / TUTUP), queue calls & ticket expiry
   useEffect(() => {
@@ -849,7 +1070,7 @@ export default function VisitorPortalApp() {
       includes: copy.tickets.wallClaimIncludes,
       queueStatus: "not_joined",
       queuePosition: "W1N08",
-      queueNodes: ["W1N06", "W1N07", "YOU"],
+      queueNodes: ["YOU"],
       estimatedBoardingTime: "16:45",
       joinedQueueAt: "15.30",
     };

@@ -185,6 +185,106 @@ function mapDbVisitorTicket(row: {
   };
 }
 
+const GUEST_ANIMAL_ADJECTIVES = [
+  "Happy",
+  "Sunny",
+  "Brave",
+  "Swift",
+  "Lucky",
+  "Clever",
+  "Jolly",
+  "Gentle",
+  "Lively",
+  "Curious",
+  "Playful",
+  "Bright",
+  "Cheerful",
+  "Nimble",
+  "Friendly",
+  "Breezy",
+] as const;
+
+const GUEST_ANIMALS = [
+  "Capybara",
+  "Alpaca",
+  "Rabbit",
+  "Koi",
+  "Owl",
+  "Turtle",
+  "Otter",
+  "Panda",
+  "Fox",
+  "Koala",
+  "Penguin",
+  "Dolphin",
+  "Flamingo",
+  "Peacock",
+  "Deer",
+  "Hedgehog",
+  "Squirrel",
+  "Butterfly",
+  "Horse",
+  "Meerkat",
+  "Raccoon",
+  "Gecko",
+  "Parrot",
+  "Quokka",
+] as const;
+
+function hashSeedString(seed: string, offset: number): number {
+  let h = (2166136261 ^ offset) >>> 0;
+  for (let i = 0; i < seed.length; i++) {
+    h ^= seed.charCodeAt(i);
+    h = Math.imul(h, 16777619) >>> 0;
+  }
+  return h >>> 0;
+}
+
+export function generateAnimalGuestIdentity(seed: string): {
+  username: string;
+  fullName: string;
+} {
+  const safeSeed = seed || "sqp-guest";
+  const adjIdx =
+    hashSeedString(safeSeed, 17) % GUEST_ANIMAL_ADJECTIVES.length;
+  const animalIdx = hashSeedString(safeSeed, 97) % GUEST_ANIMALS.length;
+  const tagDigits = String(100 + (hashSeedString(safeSeed, 251) % 900));
+  const adjective = GUEST_ANIMAL_ADJECTIVES[adjIdx] ?? "Happy";
+  const animal = GUEST_ANIMALS[animalIdx] ?? "Capybara";
+  const rawSuffix = safeSeed
+    .replace(/[^a-z0-9]/gi, "")
+    .toLowerCase()
+    .slice(0, 4);
+  const suffix =
+    rawSuffix ||
+    String(hashSeedString(safeSeed, 409) % 10000).padStart(4, "0");
+
+  return {
+    fullName: `${adjective} ${animal} #${tagDigits}`,
+    username: `${adjective.toLowerCase()}_${animal.toLowerCase()}_${tagDigits}_${suffix}`,
+  };
+}
+
+export function buildLiveQueueWindow(
+  orderedRideEntries: ReadonlyArray<{ id: string; ticketNumber: string }>,
+  entryId: string
+): string[] {
+  const myIdx = orderedRideEntries.findIndex((r) => r.id === entryId);
+  if (myIdx === -1) return ["YOU"];
+  const total = orderedRideEntries.length;
+  let windowEntries: ReadonlyArray<{ id: string; ticketNumber: string }>;
+  if (total <= 3) {
+    windowEntries = orderedRideEntries;
+  } else if (myIdx === 0) {
+    windowEntries = orderedRideEntries.slice(0, 3);
+  } else if (myIdx === total - 1) {
+    windowEntries = orderedRideEntries.slice(total - 3, total);
+  } else {
+    windowEntries = orderedRideEntries.slice(myIdx - 1, myIdx + 2);
+  }
+  return windowEntries.map((r) => (r.id === entryId ? "YOU" : r.ticketNumber));
+}
+
 async function enrichTicketsWithQueueCallState(
   tickets: DbVisitorTicket[]
 ): Promise<DbVisitorTicket[]> {
@@ -264,23 +364,34 @@ async function enrichTicketsWithQueueCallState(
       ticket.queueStatus === "in_queue" &&
       (entry.status === "QUEUED" || entry.status === "CALLED")
     ) {
-      const rideEntries = activeRideEntries.filter(
-        (r) => r.attractionId === ticket.attractionId
-      );
+      const orderedRideEntries = activeRideEntries
+        .filter((r) => r.attractionId === ticket.attractionId)
+        .slice()
+        .sort((a, b) => {
+          const aCalled = a.status === "CALLED" ? 0 : 1;
+          const bCalled = b.status === "CALLED" ? 0 : 1;
+          if (aCalled !== bCalled) return aCalled - bCalled;
+          if (aCalled === 0) {
+            const aTime = (a.calledAt ?? a.createdAt).getTime();
+            const bTime = (b.calledAt ?? b.createdAt).getTime();
+            if (aTime !== bTime) return aTime - bTime;
+          }
+          const createdDiff = a.createdAt.getTime() - b.createdAt.getTime();
+          if (createdDiff !== 0) return createdDiff;
+          return a.id.localeCompare(b.id);
+        });
       const visitMode = visitModeCache.get(ticket.attractionId);
       const cap = Math.max(1, visitMode?.activeBatchCapacity ?? 15);
       const dur = Math.max(1, visitMode?.activeBatchDurationMin ?? 60);
+      const myIdx = orderedRideEntries.findIndex((r) => r.id === entry.id);
+
+      liveQueueNodes = buildLiveQueueWindow(orderedRideEntries, entry.id);
 
       if (entry.status === "CALLED") {
         peopleAheadCount = 0;
         estimatedWaitMinutes = 0;
       } else {
-        const ahead = rideEntries.filter(
-          (r) =>
-            r.id !== entry.id &&
-            (r.status === "CALLED" ||
-              r.createdAt.getTime() < entry.createdAt.getTime())
-        );
+        const ahead = myIdx > 0 ? orderedRideEntries.slice(0, myIdx) : [];
         peopleAheadCount = ahead.reduce(
           (sum, r) => sum + Math.max(1, r.partySize || 1),
           0
@@ -289,9 +400,6 @@ async function enrichTicketsWithQueueCallState(
           peopleAheadCount === 0
             ? dur
             : Math.ceil(peopleAheadCount / cap) * dur;
-
-        const prevCodes = ahead.slice(-2).map((r) => r.ticketNumber);
-        liveQueueNodes = [...prevCodes, "YOU"];
       }
     }
 
@@ -505,20 +613,14 @@ export async function ensureGuestAccountForSession(
 }> {
   const accountId = `guest-${guestSessionId}`;
   const shortId = guestSessionId.slice(0, 8);
-  const tagDigits = String(
-    1000 +
-      (guestSessionId
-        .split("")
-        .reduce((acc, ch) => acc * 31 + ch.charCodeAt(0), 7) %
-        9000)
-  );
+  const animalIdentity = generateAnimalGuestIdentity(guestSessionId);
   await prisma.account.upsert({
     where: { id: accountId },
     update: {},
     create: {
       id: accountId,
-      username: `guest_${tagDigits}_${shortId.slice(0, 4)}`,
-      fullName: `Tamu #${tagDigits}`,
+      username: animalIdentity.username,
+      fullName: animalIdentity.fullName,
       email: `guest.${shortId}@guest.sqpqueue.local`,
       phone: "",
       passwordHash: "guest-session-locked",
@@ -1259,7 +1361,7 @@ export async function claimWorkerQrToAccount(input: {
   const holderName = account.isGuest
     ? account.fullName && account.fullName !== "Guest"
       ? account.fullName
-      : `Tamu ${account.username.replace(/[^0-9]/g, "").slice(0, 4) || "SQP"}`
+      : generateAnimalGuestIdentity(account.id).fullName
     : account.username;
   const attrId: WorkerQrAttractionId =
     qr.attractionId === "adventure-ropes" ? "adventure-ropes" : "sqp-express";
@@ -1281,7 +1383,7 @@ export async function claimWorkerQrToAccount(input: {
   const prefix = isExpress ? "B2N" : "R3N";
   const pad = (n: number) => `${prefix}${String(n).padStart(2, "0")}`;
   const position = pad(num);
-  const nodes = [pad(num - 4), pad(num - 3), pad(num - 2), pad(num - 1), "YOU"];
+  const nodes = ["YOU"];
   const includes = isExpress
     ? [
         `${qr.totalParticipants} passengers (${breakdownText})`,
@@ -1435,7 +1537,7 @@ export async function addTicketsToAccount(input: {
   const holderName = account.isGuest
     ? account.fullName && account.fullName !== "Guest"
       ? account.fullName
-      : `Tamu ${account.username.replace(/[^0-9]/g, "").slice(0, 4) || "SQP"}`
+      : generateAnimalGuestIdentity(account.id).fullName
     : account.username;
 
   for (let i = 0; i < input.tickets.length; i++) {
