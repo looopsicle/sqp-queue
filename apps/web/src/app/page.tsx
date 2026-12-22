@@ -45,8 +45,12 @@ import { AdventureRopesQueuesHub } from "../components/visitor/AdventureRopesQue
 import { HIDE_ACCOUNT_DATA, isAttractionVisible } from "../lib/featureFlags";
 import {
   BrowserNotifPermissionState,
+  acquireQueueWakeLock,
+  detectNotificationPlatform,
   getBrowserNotificationPermission,
   playCallChime,
+  registerServiceWorkerAndSubscribePush,
+  releaseQueueWakeLock,
   requestBrowserNotificationPermission,
   sendBrowserCallNotification,
   triggerCallVibration,
@@ -357,6 +361,13 @@ export default function VisitorPortalApp() {
   const [pendingJoinQueueTicketId, setPendingJoinQueueTicketId] = useState<
     string | null
   >(null);
+  const [pendingJoinPartySize, setPendingJoinPartySize] = useState<number>(1);
+  const [isLeavingQueue, setIsLeavingQueue] = useState(false);
+  const [showIosPushGuideModal, setShowIosPushGuideModal] = useState(false);
+  const lastBackSwipeAtRef = useRef<number>(0);
+  const historyGuardSeededRef = useRef<boolean>(false);
+  const lastHistoryPushKeyRef = useRef<string>("");
+  const handlingPopStateRef = useRef<boolean>(false);
   const [showUseTicketModal, setShowUseTicketModal] = useState(false);
   const [showProfileSavedModal, setShowProfileSavedModal] = useState(false);
   const [showPasswordSuccessModal, setShowPasswordSuccessModal] =
@@ -711,14 +722,7 @@ export default function VisitorPortalApp() {
                   setReadyTicketId(claimData.ticket.id);
                 }
                 setActiveScreen("ticket-ready");
-                try {
-                  if (!window.sessionStorage.getItem("sqp_perms_prompted")) {
-                    window.sessionStorage.setItem("sqp_perms_prompted", "1");
-                    setShowPermissionsModal(true);
-                  }
-                } catch {
-                  setShowPermissionsModal(true);
-                }
+                // Non-blocking: only show turn-alert prompt when user joins a queue or taps Enable Turn Alerts
               } else {
                 await syncAccountFromDb(activeAccountId);
                 await syncAvailableWorkerQrs();
@@ -849,6 +853,131 @@ export default function VisitorPortalApp() {
     selectedRopesSubActivity,
     profileSubView,
   ]);
+
+  // Android Back-Swipe / Accidental Tab Exit Guard & In-App History Stack
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      !sessionChecked ||
+      !currentAccountId ||
+      activeScreen === "login"
+    ) {
+      return;
+    }
+    if (!historyGuardSeededRef.current) {
+      historyGuardSeededRef.current = true;
+      window.history.replaceState({ sqpGuard: "base" }, "", window.location.href);
+      window.history.pushState({ sqpGuard: "root" }, "", window.location.href);
+    }
+  }, [sessionChecked, currentAccountId, activeScreen]);
+
+  useEffect(() => {
+    if (
+      typeof window === "undefined" ||
+      !sessionChecked ||
+      !currentAccountId ||
+      activeScreen === "login"
+    ) {
+      return;
+    }
+    if (handlingPopStateRef.current) {
+      handlingPopStateRef.current = false;
+      return;
+    }
+    const navKey = `${activeScreen}|${selectedRopesSubActivity?.id ?? ""}|${selectedTicketId}`;
+    if (activeScreen !== "home" && navKey !== lastHistoryPushKeyRef.current) {
+      lastHistoryPushKeyRef.current = navKey;
+      window.history.pushState(
+        {
+          sqpNav: activeScreen,
+          subId: selectedRopesSubActivity?.id ?? null,
+        },
+        "",
+        window.location.href
+      );
+    } else if (activeScreen === "home") {
+      lastHistoryPushKeyRef.current = navKey;
+    }
+  }, [sessionChecked, currentAccountId, activeScreen, selectedRopesSubActivity, selectedTicketId]);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const onPopState = () => {
+      if (!currentAccountId || activeScreen === "login") return;
+      if (showReceiptScannerModal) {
+        closeScannerModal();
+        window.history.pushState({ sqpGuard: "root" }, "", window.location.href);
+        return;
+      }
+      if (activeScreen === "ticket-queue" && selectedRopesSubActivity) {
+        handlingPopStateRef.current = true;
+        setSelectedRopesSubActivity(null);
+        setActiveScreen("ropes-queues");
+        return;
+      }
+      if (activeScreen === "ticket-queue" || activeScreen === "ropes-queues") {
+        handlingPopStateRef.current = true;
+        setSelectedRopesSubActivity(null);
+        setActiveScreen("tickets");
+        return;
+      }
+      if (activeScreen !== "home") {
+        handlingPopStateRef.current = true;
+        setActiveScreen("home");
+        return;
+      }
+      const nowMs = Date.now();
+      if (nowMs - lastBackSwipeAtRef.current > 2500) {
+        lastBackSwipeAtRef.current = nowMs;
+        window.history.pushState({ sqpGuard: "root" }, "", window.location.href);
+        triggerToast(
+          lang === "id"
+            ? "Geser kembali sekali lagi untuk keluar dari SQP Queue"
+            : "Swipe back again to exit SQP Queue"
+        );
+      }
+    };
+    window.addEventListener("popstate", onPopState);
+    return () => window.removeEventListener("popstate", onPopState);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [currentAccountId, activeScreen, selectedRopesSubActivity, showReceiptScannerModal, lang, triggerToast]);
+
+  // Register Service Worker & sync Wake Lock while waiting in queue
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    if ("serviceWorker" in navigator) {
+      void navigator.serviceWorker.register("/sw.js", { scope: "/" }).then(() => {
+        if (getBrowserNotificationPermission() === "granted") {
+          void registerServiceWorkerAndSubscribePush();
+        }
+      }).catch(() => undefined);
+    }
+  }, [currentAccountId]);
+
+  useEffect(() => {
+    const hasActiveQueue = tickets.some((t) => {
+      if (t.queueStatus === "in_queue") return true;
+      if (t.subQueues) {
+        return Object.values(t.subQueues).some((sq) => sq.queueStatus === "in_queue");
+      }
+      return false;
+    });
+    if (hasActiveQueue) {
+      void acquireQueueWakeLock();
+    } else {
+      void releaseQueueWakeLock();
+    }
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (hasActiveQueue) {
+        e.preventDefault();
+        e.returnValue = "";
+      }
+    };
+    window.addEventListener("beforeunload", handleBeforeUnload);
+    return () => {
+      window.removeEventListener("beforeunload", handleBeforeUnload);
+    };
+  }, [tickets]);
 
   // Background Live Sync with Worker operational status (BUKA / JEDA / TUTUP), queue calls & ticket expiry
   useEffect(() => {
@@ -1018,7 +1147,7 @@ export default function VisitorPortalApp() {
       if (
         found.attractionId === "adventure-ropes" &&
         found.queueStatus !== "used" &&
-        found.queueStatus === "in_queue"
+        found.ropesScope !== "roll-glider-only"
       ) {
         setActiveScreen("ropes-queues");
         window.scrollTo({ top: 0, behavior: "smooth" });
@@ -1069,7 +1198,7 @@ export default function VisitorPortalApp() {
       validDateLine2: "08.00 - 18.00",
       includes: copy.tickets.wallClaimIncludes,
       queueStatus: "not_joined",
-      queuePosition: "W1N08",
+      queuePosition: "-",
       queueNodes: ["YOU"],
       estimatedBoardingTime: "16:45",
       joinedQueueAt: "15.30",
@@ -1126,6 +1255,13 @@ export default function VisitorPortalApp() {
       return;
     }
 
+    const activeSubId =
+      tkt.attractionId === "adventure-ropes"
+        ? selectedRopesSubActivity?.id ?? "roll-glider"
+        : undefined;
+    const subState =
+      activeSubId && tkt.subQueues ? tkt.subQueues[activeSubId] : undefined;
+    setPendingJoinPartySize(subState ? subState.defaultPartySize : (tkt.totalParticipants ?? 1));
     setPendingJoinQueueTicketId(ticketId);
   };
 
@@ -1137,6 +1273,10 @@ export default function VisitorPortalApp() {
 
     const tkt = tickets.find((t) => t.id === ticketId);
     if (!tkt) return;
+    const isRopes = tkt.attractionId === "adventure-ropes";
+    const subId = isRopes
+      ? selectedRopesSubActivity?.id ?? "roll-glider"
+      : undefined;
 
     try {
       const res = await fetch("/api/db/tickets", {
@@ -1146,6 +1286,7 @@ export default function VisitorPortalApp() {
           accountId: currentAccountId,
           ticketId,
           action: "join_queue",
+          ...(subId ? { subActivityId: subId, partySize: pendingJoinPartySize } : {}),
         }),
       });
       const data = await res.json();
@@ -1155,21 +1296,64 @@ export default function VisitorPortalApp() {
         return;
       }
       applyAccountPayload(data);
+      const assignedPos =
+        subId && data.ticket?.subQueues?.[subId]?.queuePosition
+          ? data.ticket.subQueues[subId].queuePosition
+          : data.ticket?.queuePosition ?? tkt.queuePosition;
+      const label =
+        subId && selectedRopesSubActivity
+          ? selectedRopesSubActivity.name
+          : tkt.attractionName;
       triggerToast(
         lang === "id"
-          ? `Berhasil masuk antrean ${tkt.attractionName}! Posisi: ${
-              data.ticket?.queuePosition ?? tkt.queuePosition
-            }`
-          : `Joined virtual queue for ${tkt.attractionName}! Position: ${
-              data.ticket?.queuePosition ?? tkt.queuePosition
-            }`
+          ? `Berhasil masuk antrean ${label}! Posisi: ${assignedPos}`
+          : `Joined virtual queue for ${label}! Position: ${assignedPos}`
       );
-      if (tkt.attractionId === "adventure-ropes") {
-        setSelectedRopesSubActivity(null);
-        setActiveScreen("ropes-queues");
+      if (getBrowserNotificationPermission() === "default") {
+        const plat = detectNotificationPlatform();
+        if (plat.needsIosHomeScreenInstall) {
+          setShowIosPushGuideModal(true);
+        }
       }
     } catch {
       triggerToast(copy.errors.dbConnectFailed);
+    }
+  };
+
+  const handleLeaveQueue = async (ticketId: string) => {
+    const tkt = tickets.find((t) => t.id === ticketId);
+    if (!tkt) return;
+    setIsLeavingQueue(true);
+    const subId =
+      tkt.attractionId === "adventure-ropes"
+        ? selectedRopesSubActivity?.id ?? "roll-glider"
+        : undefined;
+    try {
+      const res = await fetch("/api/db/tickets", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          accountId: currentAccountId,
+          ticketId,
+          action: "leave_queue",
+          ...(subId ? { subActivityId: subId } : {}),
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        triggerToast(data.error || copy.errors.dbConnectFailed);
+        return;
+      }
+      applyAccountPayload(data);
+      triggerToast(
+        lang === "id"
+          ? "Anda telah keluar dari antrean."
+          : "You left the virtual queue."
+      );
+    } catch {
+      triggerToast(copy.errors.dbConnectFailed);
+    } finally {
+      setIsLeavingQueue(false);
     }
   };
 
@@ -1277,14 +1461,6 @@ export default function VisitorPortalApp() {
       }
       applyAccountPayload(data);
       setActiveScreen("home");
-      try {
-        if (!window.sessionStorage.getItem("sqp_perms_prompted")) {
-          window.sessionStorage.setItem("sqp_perms_prompted", "1");
-          setShowPermissionsModal(true);
-        }
-      } catch {
-        setShowPermissionsModal(true);
-      }
       triggerToast(
         lang === "id"
           ? data.returningDevice
@@ -2250,28 +2426,50 @@ export default function VisitorPortalApp() {
     }
 
     const attr = getLocalizedAttraction(tkt.attractionId, lang);
-    const isInQueue = tkt.queueStatus === "in_queue";
-    const isUsed = tkt.queueStatus === "used";
+    const activeSubQueue =
+      tkt.attractionId === "adventure-ropes" && selectedRopesSubActivity
+        ? tkt.subQueues?.[selectedRopesSubActivity.id]
+        : undefined;
+    const isInQueue = activeSubQueue
+      ? activeSubQueue.queueStatus === "in_queue"
+      : tkt.queueStatus === "in_queue";
+    const isUsed = activeSubQueue
+      ? activeSubQueue.completed
+      : tkt.queueStatus === "used";
+    const activeCallStatus = activeSubQueue
+      ? activeSubQueue.queueCallStatus
+      : tkt.queueCallStatus;
+    const isCalledNow = isInQueue && activeCallStatus === "CALLED";
     const opStatus = rideStatuses[tkt.attractionId];
     const isRainBlocked =
       tkt.attractionId === "adventure-ropes" && adventureRopesRainSuspended;
+    const isSubIneligible = Boolean(
+      activeSubQueue && !activeSubQueue.eligible && !activeSubQueue.completed
+    );
     const isJoinBlocked =
-      opStatus !== "BUKA" || Boolean(tkt.isExpired) || isRainBlocked;
-    const threeNodes = buildCompactThreeQueueNodes(tkt);
+      opStatus !== "BUKA" ||
+      Boolean(tkt.isExpired) ||
+      isRainBlocked ||
+      isSubIneligible;
+    const scopedTicketForNodes: VisitorTicket = activeSubQueue
+      ? { ...tkt, queueNodes: activeSubQueue.queueNodes }
+      : tkt;
+    const threeNodes = buildCompactThreeQueueNodes(scopedTicketForNodes);
 
     const displayRideName =
       tkt.attractionId === "adventure-ropes" && selectedRopesSubActivity
         ? selectedRopesSubActivity.name
         : tkt.attractionName;
 
-    const displayPosition =
-      tkt.attractionId === "adventure-ropes" && selectedRopesSubActivity
-        ? `${tkt.queuePosition}-${
-            copy.ropesHub.activities.findIndex(
-              (a) => a.id === selectedRopesSubActivity.id
-            ) + 1
-          }`
-        : tkt.queuePosition;
+    const displayPosition = activeSubQueue
+      ? activeSubQueue.queuePosition
+      : tkt.queuePosition;
+    const showYouQueueBadge =
+      Boolean(displayPosition && displayPosition !== "-");
+
+    const liveTicketWaitScoped = activeSubQueue
+      ? activeSubQueue.estimatedWaitMinutes
+      : tkt.estimatedWaitMinutes;
 
     const handleQueueBack = () => {
       if (isUsed) {
@@ -2281,7 +2479,6 @@ export default function VisitorPortalApp() {
       }
       if (
         tkt.attractionId === "adventure-ropes" &&
-        isInQueue &&
         selectedRopesSubActivity
       ) {
         setSelectedRopesSubActivity(null);
@@ -2363,22 +2560,27 @@ export default function VisitorPortalApp() {
             </div>
           )}
 
-          {/* Compact 3-Node Curved Queue Indicator (B2N08, B2N09, YOU) */}
+          {/* Compact 3-Node Queue Indicator (Left = Back/Newest -> Right = Front/Gate) */}
           {isInQueue && browserNotifPermission === "default" && (
             <div className="mt-3 mb-1 flex justify-center">
               <button
                 type="button"
                 onClick={async () => {
+                  const plat = detectNotificationPlatform();
+                  if (plat.needsIosHomeScreenInstall) {
+                    setShowIosPushGuideModal(true);
+                    return;
+                  }
                   const perm = await requestBrowserNotificationPermission();
                   setBrowserNotifPermission(perm);
                   triggerToast(
                     perm === "granted"
                       ? lang === "id"
-                        ? "Notifikasi giliran diaktifkan."
-                        : "Turn alerts enabled."
+                        ? "Notifikasi giliran & push aktif!"
+                        : "Turn alerts & push notifications enabled!"
                       : lang === "id"
-                        ? "Izin notifikasi tidak diaktifkan — alert tetap muncul di layar ini."
-                        : "Browser notifications declined — in-app alerts stay active here."
+                        ? "Izin notifikasi tidak diaktifkan — alert layar & suara tetap aktif selama tab ini terbuka."
+                        : "Browser notifications declined — in-app screen & chime alerts stay active while this tab is open."
                   );
                 }}
                 className="inline-flex items-center gap-1.5 rounded-full bg-white/20 hover:bg-white/30 text-white text-[11.5px] font-bold px-3.5 py-1.5 backdrop-blur-xs transition-colors cursor-pointer"
@@ -2394,7 +2596,7 @@ export default function VisitorPortalApp() {
           )}
 
           {isInQueue && (
-            <div className="mt-4 mb-5 px-2 max-w-[340px] mx-auto">
+            <div className="mt-4 mb-5 px-2 max-w-[366px] mx-auto">
               <div
                 className={`grid items-end gap-2 ${
                   threeNodes.length === 1
@@ -2412,13 +2614,24 @@ export default function VisitorPortalApp() {
                       className="justify-self-center"
                     >
                       <div
-                        className={`rounded-2xl shadow-md font-extrabold whitespace-nowrap ${
+                        className={`rounded-2xl shadow-md font-extrabold whitespace-nowrap text-center ${
                           isYou
-                            ? "bg-[#F2C94C] text-[#263B29] text-[13.5px] px-4 py-2 ring-4 ring-white/30"
-                            : "bg-white/95 text-[#263B29] text-[12px] px-3.5 py-1.5"
+                            ? "bg-[#F2C94C] text-[#263B29] text-[12.5px] px-3.5 py-1.5 ring-4 ring-white/30"
+                            : "bg-white/95 text-[#263B29] text-[11.5px] px-3 py-1.5"
                         }`}
                       >
-                        {isYou ? copy.queue.youNode : node}
+                        {isYou ? (
+                          <span className="flex flex-col items-center leading-tight">
+                            <span>{copy.queue.youNode}</span>
+                            {showYouQueueBadge && (
+                              <span className="text-[10.5px] font-bold tracking-tight opacity-90">
+                                {displayPosition}
+                              </span>
+                            )}
+                          </span>
+                        ) : (
+                          node
+                        )}
                       </div>
                     </div>
                   );
@@ -2435,27 +2648,43 @@ export default function VisitorPortalApp() {
                 }`}
               >
                 {threeNodes.length > 1 && (
-                  <div
-                    aria-hidden="true"
-                    className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-0 flex items-center ${
-                      threeNodes.length === 2
-                        ? "left-[25%] right-[25%]"
-                        : "left-[16.6667%] right-[16.6667%]"
-                    }`}
-                  >
-                    <svg className="w-full h-2" preserveAspectRatio="none">
-                      <line
-                        x1="0"
-                        y1="4"
-                        x2="100%"
-                        y2="4"
-                        stroke="rgba(255,255,255,0.82)"
-                        strokeWidth="2.5"
-                        strokeDasharray="5 5"
+                  <>
+                    <div
+                      aria-hidden="true"
+                      className={`pointer-events-none absolute top-1/2 -translate-y-1/2 z-0 flex items-center ${
+                        threeNodes.length === 2
+                          ? "left-[25%] right-[25%]"
+                          : "left-[16.6667%] right-[16.6667%]"
+                      }`}
+                    >
+                      <svg className="w-full h-2" preserveAspectRatio="none">
+                        <line
+                          x1="0"
+                          y1="4"
+                          x2="100%"
+                          y2="4"
+                          stroke="rgba(255,255,255,0.82)"
+                          strokeWidth="2.5"
+                          strokeDasharray="5 5"
+                          strokeLinecap="round"
+                        />
+                      </svg>
+                    </div>
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 16 16"
+                      fill="none"
+                      className="pointer-events-none absolute right-1.5 top-1/2 -translate-y-1/2 w-4 h-4 text-white/85"
+                    >
+                      <path
+                        d="M3 8h10M9 4l4 4-4 4"
+                        stroke="currentColor"
+                        strokeWidth="2"
                         strokeLinecap="round"
+                        strokeLinejoin="round"
                       />
                     </svg>
-                  </div>
+                  </>
                 )}
 
                 {threeNodes.map((node, index) => {
@@ -2472,6 +2701,15 @@ export default function VisitorPortalApp() {
                   );
                 })}
               </div>
+
+              {threeNodes.length > 1 && (
+                <div className="mt-1.5 flex items-center justify-between px-1 text-[10.5px] font-semibold tracking-wide text-white/80">
+                  <span>{lang === "id" ? "Belakang" : "Back"}</span>
+                  <span>
+                    {lang === "id" ? "Depan / Masuk →" : "Front / Gate →"}
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
@@ -2482,12 +2720,11 @@ export default function VisitorPortalApp() {
                 {(() => {
                   const summary = rideStatusSummaries[tkt.attractionId];
                   const liveInQueue = summary?.waitingCount ?? 0;
-                  const liveTicketWait =
-                    tkt.queueCallStatus === "CALLED"
-                      ? 0
-                      : tkt.estimatedWaitMinutes ??
-                        summary?.estimatedWaitMinutes ??
-                        0;
+                  const liveTicketWait = isCalledNow
+                    ? 0
+                    : liveTicketWaitScoped ??
+                      summary?.estimatedWaitMinutes ??
+                      0;
                   if (opStatus === "TUTUP") {
                     return (
                       <span>
@@ -2509,7 +2746,7 @@ export default function VisitorPortalApp() {
                   return (
                     <>
                       <span>
-                        {tkt.queueCallStatus === "CALLED"
+                        {isCalledNow
                           ? lang === "id"
                             ? "Giliran Dipanggil!"
                             : "Called Now!"
@@ -2696,12 +2933,12 @@ export default function VisitorPortalApp() {
                             ? lang === "id"
                               ? "Tutup"
                               : "Closed"
-                            : tkt.queueCallStatus === "CALLED"
+                            : isCalledNow
                               ? lang === "id"
                                 ? "Sekarang (Dipanggil)"
                                 : "Now (Called)"
                               : `~${
-                                  tkt.estimatedWaitMinutes ??
+                                  liveTicketWaitScoped ??
                                   rideStatusSummaries[tkt.attractionId]
                                     ?.estimatedWaitMinutes ??
                                   0
@@ -2773,13 +3010,43 @@ export default function VisitorPortalApp() {
                             : copy.queue.joinQueue}
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    onClick={() => setShowUseTicketModal(true)}
-                    className="w-full max-w-[260px] h-[66px] bg-[#F2C94C] hover:bg-[#e5ba38] active:scale-[0.98] text-[#263B29] font-extrabold text-[26px] rounded-[22px] shadow-sm transition-all cursor-pointer"
-                  >
-                    {copy.queue.confirmTicket}
-                  </button>
+                  <div className="w-full max-w-[260px] flex flex-col items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={!isCalledNow}
+                      onClick={() => {
+                        if (!isCalledNow) return;
+                        setShowUseTicketModal(true);
+                      }}
+                      className={`w-full h-[64px] font-extrabold rounded-[22px] shadow-sm transition-all ${
+                        isCalledNow
+                          ? "bg-[#F2C94C] hover:bg-[#e5ba38] active:scale-[0.98] text-[#263B29] text-[24px] cursor-pointer"
+                          : "bg-white/20 text-white/85 border border-white/35 text-[14.5px] px-3 cursor-not-allowed"
+                      }`}
+                    >
+                      {isCalledNow
+                        ? copy.queue.confirmTicket
+                        : lang === "id"
+                          ? "Menunggu Dipanggil Petugas"
+                          : "Waiting for Staff Call"}
+                    </button>
+                    {!isCalledNow && (
+                      <button
+                        type="button"
+                        disabled={isLeavingQueue}
+                        onClick={() => void handleLeaveQueue(tkt.id)}
+                        className="text-[11.5px] font-bold text-white/85 hover:text-white underline cursor-pointer disabled:opacity-50"
+                      >
+                        {isLeavingQueue
+                          ? lang === "id"
+                            ? "Keluar..."
+                            : "Leaving..."
+                          : lang === "id"
+                            ? "Keluar Antrean"
+                            : "Leave Queue"}
+                      </button>
+                    )}
+                  </div>
                 )}
 
                 <span className="mt-2.5 text-[11px] text-[#E8EFD9]/85 font-medium">
@@ -4068,7 +4335,11 @@ export default function VisitorPortalApp() {
         ) : activeScreen === "ropes-queues" && currentTicket ? (
           <AdventureRopesQueuesHub
             copy={copy}
+            lang={lang}
             completedSubActivities={currentTicket.completedSubActivities ?? []}
+            subQueues={currentTicket.subQueues}
+            adultCount={currentTicket.adultCount}
+            childCount={currentTicket.childCount}
             isRaining={adventureRopesRainSuspended}
             isFinishingEarly={isFinishingRopesEarly}
             onFinishEarly={() => {
@@ -4168,9 +4439,59 @@ export default function VisitorPortalApp() {
         </h1>
         <p className="text-[14.5px] text-[#263B29] mt-3 leading-snug">
           {copy.queue.joinModalBody(
-            pendingJoinTicket?.attractionName || currentAttraction.name
+            pendingJoinTicket?.attractionId === "adventure-ropes" &&
+              selectedRopesSubActivity
+              ? selectedRopesSubActivity.name
+              : pendingJoinTicket?.attractionName || currentAttraction.name
           )}
         </p>
+        {pendingJoinTicket?.attractionId === "adventure-ropes" &&
+          selectedRopesSubActivity &&
+          (() => {
+            const sq = pendingJoinTicket.subQueues?.[selectedRopesSubActivity.id];
+            if (!sq || sq.maxPartySize <= 1) return null;
+            return (
+              <div className="mt-4 rounded-2xl bg-[#F4F8EF] border border-[#DCE6D5] px-4 py-3">
+                <p className="text-[11.5px] font-bold text-[#38624B]">
+                  {lang === "id"
+                    ? `Jumlah peserta untuk ${selectedRopesSubActivity.name}`
+                    : `Riders joining ${selectedRopesSubActivity.name}`}
+                </p>
+                <div className="mt-2 flex items-center justify-center gap-4">
+                  <button
+                    type="button"
+                    aria-label={lang === "id" ? "Kurangi peserta" : "Decrease riders"}
+                    onClick={() =>
+                      setPendingJoinPartySize((prev) => Math.max(1, prev - 1))
+                    }
+                    className="w-9 h-9 rounded-full bg-white border border-[#C8D8BC] font-extrabold text-lg text-[#263B29] cursor-pointer"
+                  >
+                    −
+                  </button>
+                  <span className="min-w-[3rem] text-xl font-extrabold text-[#183F2A]">
+                    {pendingJoinPartySize}
+                  </span>
+                  <button
+                    type="button"
+                    aria-label={lang === "id" ? "Tambah peserta" : "Increase riders"}
+                    onClick={() =>
+                      setPendingJoinPartySize((prev) =>
+                        Math.min(sq.maxPartySize, prev + 1)
+                      )
+                    }
+                    className="w-9 h-9 rounded-full bg-white border border-[#C8D8BC] font-extrabold text-lg text-[#263B29] cursor-pointer"
+                  >
+                    +
+                  </button>
+                </div>
+                <p className="mt-1 text-[10.5px] text-[#6B665C]">
+                  {lang === "id"
+                    ? `Maks ${sq.maxPartySize} peserta sesuai tiket Anda`
+                    : `Up to ${sq.maxPartySize} riders on your ticket`}
+                </p>
+              </div>
+            );
+          })()}
         <p className="text-[12px] text-[#6B665C] mt-2">
           {copy.queue.joinModalNote}
         </p>
@@ -4234,7 +4555,7 @@ export default function VisitorPortalApp() {
         </div>
       </ModalDialog>
 
-      {/* 4. Initial Permissions Prompt Modal (Notifications + Camera for immediate readiness) */}
+      {/* 4. Turn Alerts Opt-In Modal (Notifications only — camera requested only when scanning QR) */}
       <ModalDialog
         open={showPermissionsModal}
         onClose={() => setShowPermissionsModal(false)}
@@ -4249,13 +4570,13 @@ export default function VisitorPortalApp() {
           className="font-extrabold text-[21px] leading-tight text-[#183F2A]"
         >
           {lang === "id"
-            ? "Aktifkan Notifikasi & Kamera"
-            : "Enable Notifications & Camera"}
+            ? "Aktifkan Notifikasi Giliran"
+            : "Enable Turn Alerts"}
         </h1>
         <p className="mt-2.5 text-[13.5px] text-[#566B59] leading-relaxed">
           {lang === "id"
-            ? "Izinkan notifikasi agar Anda langsung tahu saat giliran antrean dipanggil, dan izinkan kamera untuk memindai QR tiket wahana."
-            : "Allow notifications so you won't miss when your turn is called, and allow camera access to scan attraction QR codes."}
+            ? "Izinkan notifikasi push agar Anda langsung diberi tahu saat giliran antrean dipanggil, bahkan saat layar terkunci. Kamera hanya diminta saat Anda memindai QR."
+            : "Allow push notifications so you won't miss when your turn is called, even with your screen locked. Camera access is only requested when scanning a QR code."}
         </p>
         <div className="mt-5 flex flex-col gap-2.5">
           <button
@@ -4263,31 +4584,28 @@ export default function VisitorPortalApp() {
             autoFocus
             onClick={async () => {
               unlockCallChimeAudio();
+              const plat = detectNotificationPlatform();
+              if (plat.needsIosHomeScreenInstall) {
+                setShowPermissionsModal(false);
+                setShowIosPushGuideModal(true);
+                return;
+              }
               const notifPerm = await requestBrowserNotificationPermission();
               setBrowserNotifPermission(notifPerm);
-              if (
-                typeof navigator !== "undefined" &&
-                navigator.mediaDevices?.getUserMedia
-              ) {
-                try {
-                  const stream = await navigator.mediaDevices.getUserMedia({
-                    video: { facingMode: "environment" },
-                  });
-                  stream.getTracks().forEach((track) => track.stop());
-                } catch {
-                  // Ignore if camera is unavailable or declined
-                }
-              }
               setShowPermissionsModal(false);
               triggerToast(
-                lang === "id"
-                  ? "Siap! Pengingat giliran aktif untuk sesi Anda."
-                  : "All set! Turn alerts are active for your session."
+                notifPerm === "granted"
+                  ? lang === "id"
+                    ? "Notifikasi giliran & push aktif!"
+                    : "Turn alerts & push notifications enabled!"
+                  : lang === "id"
+                    ? "Notifikasi browser belum diizinkan — alert layar & suara tetap aktif selama tab ini terbuka."
+                    : "Browser notifications declined — screen & chime alerts stay active while this tab is open."
               );
             }}
             className="w-full min-h-[48px] bg-[#4D8B45] hover:bg-[#3d7236] text-white font-extrabold text-[15px] rounded-full cursor-pointer"
           >
-            {lang === "id" ? "Izinkan Sekarang" : "Allow Now"}
+            {lang === "id" ? "Aktifkan Sekarang" : "Enable Alerts"}
           </button>
           <button
             type="button"
@@ -4300,6 +4618,67 @@ export default function VisitorPortalApp() {
             {lang === "id" ? "Nanti Saja" : "Skip for Now"}
           </button>
         </div>
+      </ModalDialog>
+
+      {/* 4b. iOS 16.4+ Guided Home-Screen PWA Notification Modal */}
+      <ModalDialog
+        open={showIosPushGuideModal}
+        onClose={() => setShowIosPushGuideModal(false)}
+        ariaLabelledBy="ios-push-guide-title"
+        className="bg-white w-full max-w-[368px] rounded-[34px] p-7 text-center shadow-2xl border-2 border-[#E8EFD9]"
+      >
+        <div className="mx-auto w-[56px] h-[56px] rounded-full bg-[#FEF6E0] flex items-center justify-center mb-3 text-[26px]">
+          📱
+        </div>
+        <h1
+          id="ios-push-guide-title"
+          className="font-extrabold text-[20px] leading-tight text-[#183F2A]"
+        >
+          {lang === "id"
+            ? "Notifikasi Layar Kunci di iPhone"
+            : "iPhone Lock-Screen Alerts"}
+        </h1>
+        <p className="mt-2 text-[13px] text-[#566B59] leading-relaxed">
+          {lang === "id"
+            ? "Safari memblokir notifikasi dari tab biasa. Pada iOS 16.4 ke atas, tambahkan SQP Queue ke Layar Utama (tanpa App Store):"
+            : "Safari blocks notifications from regular tabs. On iOS 16.4+, add SQP Queue to your Home Screen (no App Store needed):"}
+        </p>
+        <ol className="mt-3.5 text-left text-[12.5px] font-semibold text-[#263B29] bg-[#F6FAF3] border border-[#DCE6D5] rounded-2xl p-3.5 space-y-2">
+          <li>
+            1.{" "}
+            {lang === "id"
+              ? "Ketuk tombol Bagikan (Share) di bagian bawah Safari."
+              : "Tap the Share icon at the bottom of Safari."}
+          </li>
+          <li>
+            2.{" "}
+            {lang === "id"
+              ? "Pilih 'Tambahkan ke Layar Utama' (Add to Home Screen)."
+              : "Tap 'Add to Home Screen'."}
+          </li>
+          <li>
+            3.{" "}
+            {lang === "id"
+              ? "Buka SQP Queue dari Layar Utama lalu tekan Aktifkan Notifikasi."
+              : "Open SQP Queue from your Home Screen and tap Enable Turn Alerts."}
+          </li>
+        </ol>
+        <p className="mt-2.5 text-[11.5px] text-[#6B665C]">
+          {lang === "id"
+            ? "Jika tetap di tab Safari, biarkan tab ini terbuka — layar dijaga tetap menyala (Wake Lock) & chime suara akan berbunyi."
+            : "Staying in Safari? Keep this tab open — Screen Wake Lock and sound chimes stay active."}
+        </p>
+        <button
+          type="button"
+          autoFocus
+          onClick={() => {
+            unlockCallChimeAudio();
+            setShowIosPushGuideModal(false);
+          }}
+          className="mt-5 w-full min-h-[46px] bg-[#4D8B45] hover:bg-[#3d7236] text-white font-extrabold text-[14.5px] rounded-full cursor-pointer"
+        >
+          {lang === "id" ? "Mengerti" : "Got It"}
+        </button>
       </ModalDialog>
 
       {/* 5. Claim Ticket via Worker QR OR POS Receipt Scanner Modal */}

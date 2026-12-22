@@ -5,12 +5,19 @@ export const viewport: Viewport = {
   width: "device-width",
   initialScale: 1,
   viewportFit: "cover",
+  themeColor: "#4D8B45",
 };
 
 export const metadata: Metadata = {
   title: "Scientia Square Park | Virtual Queue & Visitor Portal",
   description:
     "Explore attractions, check live wait times, manage your tickets, and join the virtual queue at Scientia Square Park.",
+  manifest: "/manifest.webmanifest",
+  appleWebApp: {
+    capable: true,
+    statusBarStyle: "default",
+    title: "SQP Queue",
+  },
 };
 
 export default function RootLayout({

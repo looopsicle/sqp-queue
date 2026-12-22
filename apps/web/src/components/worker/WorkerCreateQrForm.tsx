@@ -1,7 +1,11 @@
 "use client";
 
 import React from "react";
-import { WorkerConfigPayload, WorkerQrAttractionId } from "../../data/dbTypes";
+import {
+  RopesTicketScope,
+  WorkerConfigPayload,
+  WorkerQrAttractionId,
+} from "../../data/dbTypes";
 import { WorkerReceiptMode } from "./workerTypes";
 
 interface WorkerCreateQrFormProps {
@@ -12,6 +16,7 @@ interface WorkerCreateQrFormProps {
   receiptMode: WorkerReceiptMode;
   posReceiptNumber: string;
   selectedBundling: string;
+  ropesActivityScope: RopesTicketScope;
   adultCount: number;
   childCount: number;
   isSubmitting: boolean;
@@ -20,6 +25,7 @@ interface WorkerCreateQrFormProps {
   onChangePosReceiptNumber: (value: string) => void;
   onGenerateSampleReceipt: () => void;
   onChangeBundling: (label: string) => void;
+  onChangeRopesActivityScope: (scope: RopesTicketScope) => void;
   onChangeAdultCount: (updater: (prev: number) => number) => void;
   onChangeChildCount: (updater: (prev: number) => number) => void;
   onOpenDaftarQr: () => void;
@@ -89,6 +95,7 @@ export function WorkerCreateQrForm({
   receiptMode,
   posReceiptNumber,
   selectedBundling,
+  ropesActivityScope,
   adultCount,
   childCount,
   isSubmitting,
@@ -97,6 +104,7 @@ export function WorkerCreateQrForm({
   onChangePosReceiptNumber,
   onGenerateSampleReceipt,
   onChangeBundling,
+  onChangeRopesActivityScope,
   onChangeAdultCount,
   onChangeChildCount,
   onOpenDaftarQr,
@@ -340,21 +348,46 @@ export function WorkerCreateQrForm({
             </div>
           </div>
 
-          {/* Activity Card when Adventure Rope is selected (Figma 193:3050: strictly Roll Glider) */}
+          {/* Activity Scope Selector for Adventure Ropes */}
           {selectedAttraction === "adventure-ropes" && (
-            <div className="bg-[#F7F9F6] border border-[#DFE8DD] rounded-[12px] p-4">
-              <div className="flex items-center justify-between flex-wrap gap-2">
-                <div>
-                  <p className="font-bold text-[16px] text-[#183F2A]">
-                    Aktivitas: Roll Glider
+            <div className="bg-[#F7F9F6] border border-[#DFE8DD] rounded-[12px] p-4 space-y-2.5">
+              <div>
+                <p className="font-bold text-[15px] text-[#183F2A]">
+                  Cakupan Tiket Adventure Ropes
+                </p>
+                <p className="text-[12px] text-[#617368]">
+                  Pilih apakah tiket mencakup seluruh 3 wahana atau hanya Roll Glider.
+                </p>
+              </div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => onChangeRopesActivityScope("all-three")}
+                  className={`rounded-xl border px-3 py-2.5 text-left text-[12.5px] font-bold cursor-pointer transition-colors ${
+                    ropesActivityScope === "all-three"
+                      ? "border-[#4D8B45] bg-[#EDF6E8] text-[#183F2A]"
+                      : "border-[#DFE8DD] bg-white text-[#617368]"
+                  }`}
+                >
+                  <p>Adventure Ropes (3 Wahana)</p>
+                  <p className="text-[11px] font-medium mt-0.5">
+                    Kiddy Rope (KR) · Rope Course (RC) · Roll Glider (RG)
                   </p>
-                  <p className="text-[12.5px] text-[#617368]">
-                    QR Adventure Rope diterbitkan khusus untuk Roll Glider.
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onChangeRopesActivityScope("roll-glider-only")}
+                  className={`rounded-xl border px-3 py-2.5 text-left text-[12.5px] font-bold cursor-pointer transition-colors ${
+                    ropesActivityScope === "roll-glider-only"
+                      ? "border-[#4D8B45] bg-[#EDF6E8] text-[#183F2A]"
+                      : "border-[#DFE8DD] bg-white text-[#617368]"
+                  }`}
+                >
+                  <p>Roll Glider Saja</p>
+                  <p className="text-[11px] font-medium mt-0.5">
+                    Hanya membuka antrean Roll Glider (RG)
                   </p>
-                </div>
-                <span className="bg-[#EDF6E8] text-[#4D8B45] font-bold text-[12px] px-3 py-1 rounded-full">
-                  Roll Glider Aktif
-                </span>
+                </button>
               </div>
             </div>
           )}

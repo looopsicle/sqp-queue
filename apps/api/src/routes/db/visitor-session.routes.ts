@@ -11,7 +11,14 @@ import {
 import {
   VISITOR_GUEST_COOKIE_NAME,
   VISITOR_USER_COOKIE_NAME,
+  VisitorAuthenticatedRequest,
+  requireVisitorAuth,
 } from "../../middleware/requireVisitorAuth.js";
+import {
+  getVapidPublicKey,
+  removeAccountPushSubscription,
+  saveAccountPushSubscription,
+} from "../../lib/webPushService.js";
 import {
   generateSessionToken,
   hashSessionToken,
@@ -405,5 +412,85 @@ router.post("/logout", async (req: Request, res: Response) => {
     return res.status(200).json({ ok: true });
   }
 });
+
+// GET /api/db/visitor-session/push-key
+router.get("/push-key", async (_req: Request, res: Response) => {
+  try {
+    const publicKey = await getVapidPublicKey();
+    return res.status(200).json({ publicKey });
+  } catch (err) {
+    console.error("GET /api/db/visitor-session/push-key failed:", err);
+    return res.status(500).json({ error: "Gagal memuat kunci Web Push." });
+  }
+});
+
+// POST /api/db/visitor-session/push-subscribe
+router.post(
+  "/push-subscribe",
+  requireVisitorAuth,
+  async (req: VisitorAuthenticatedRequest, res: Response) => {
+    try {
+      const accountId = req.visitorAccountId!;
+      const body = (req.body ?? {}) as {
+        subscription?: {
+          endpoint?: string;
+          keys?: { p256dh?: string; auth?: string };
+        };
+      };
+      const sub = body.subscription;
+      if (
+        !sub ||
+        typeof sub.endpoint !== "string" ||
+        !sub.endpoint.startsWith("https://") ||
+        !sub.keys ||
+        typeof sub.keys.p256dh !== "string" ||
+        !sub.keys.p256dh.trim() ||
+        typeof sub.keys.auth !== "string" ||
+        !sub.keys.auth.trim()
+      ) {
+        return res
+          .status(400)
+          .json({ error: "Data langganan Web Push tidak valid." });
+      }
+      const count = await saveAccountPushSubscription(
+        accountId,
+        {
+          endpoint: sub.endpoint.trim(),
+          keys: {
+            p256dh: sub.keys.p256dh.trim(),
+            auth: sub.keys.auth.trim(),
+          },
+        },
+        req.get("user-agent")
+      );
+      return res.status(200).json({ ok: true, count });
+    } catch (err) {
+      console.error("POST /api/db/visitor-session/push-subscribe failed:", err);
+      return res.status(500).json({ error: "Gagal menyimpan notifikasi push." });
+    }
+  }
+);
+
+// DELETE /api/db/visitor-session/push-subscribe
+router.delete(
+  "/push-subscribe",
+  requireVisitorAuth,
+  async (req: VisitorAuthenticatedRequest, res: Response) => {
+    try {
+      const accountId = req.visitorAccountId!;
+      const body = (req.body ?? {}) as { endpoint?: string };
+      await removeAccountPushSubscription(
+        accountId,
+        typeof body.endpoint === "string" && body.endpoint.trim()
+          ? body.endpoint.trim()
+          : undefined
+      );
+      return res.status(200).json({ ok: true });
+    } catch (err) {
+      console.error("DELETE /api/db/visitor-session/push-subscribe failed:", err);
+      return res.status(500).json({ error: "Gagal menghapus notifikasi push." });
+    }
+  }
+);
 
 export default router;

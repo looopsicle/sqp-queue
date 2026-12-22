@@ -1,4 +1,20 @@
-import { AttractionId, VisitorTicket } from "./visitorData";
+import {
+  AdventureRopesStationQueueId,
+  AdventureRopesSubId,
+  AttractionId,
+  QueueStationId,
+  RopesTicketScope,
+  SubCourseQueueState,
+  VisitorTicket,
+} from "./visitorData";
+
+export type {
+  AdventureRopesStationQueueId,
+  AdventureRopesSubId,
+  QueueStationId,
+  RopesTicketScope,
+  SubCourseQueueState,
+};
 
 export interface DbAccountPublic {
   id: string;
@@ -42,7 +58,7 @@ export interface WorkerQrTicketRecord {
   posReceiptNumber: string;
   attractionId: WorkerQrAttractionId;
   attractionName: string;
-  activityName: "SQP Express" | "Roll Glider";
+  activityName: "SQP Express" | "Roll Glider" | "Adventure Ropes" | "Roll Glider Only";
   bundlingName?: string;
   creationSource?: QrCreationSource;
   adultCount: number;
@@ -113,6 +129,18 @@ export interface WorkerConfigPayload {
   peakBatchDurationMin?: number;
   offPeakBatchCapacity?: number;
   offPeakBatchDurationMin?: number;
+  availableAttractions?: Array<{
+    id: AttractionId;
+    displayName: string;
+    badgeLabel: string;
+    canIssueQr: boolean;
+  }>;
+  shiftWarning?: {
+    autoClockOutEnabled: boolean;
+    secondsRemaining: number | null;
+    reason: "IDLE" | "SHIFT_CUTOFF" | "PARK_CLOSE" | null;
+    nextCutoffLabelWib?: string;
+  };
 }
 
 export interface WorkerQueueEntryRecord {
@@ -140,6 +168,19 @@ export interface WorkerQueueSnapshotPayload {
   claimedQrCount: number;
   expiredQrCount: number;
   freePassCount: number;
+  stationId?: QueueStationId;
+  ropesStations?: Record<
+    AdventureRopesSubId,
+    {
+      stationId: AdventureRopesStationQueueId;
+      label: string;
+      prefix: string;
+      activeBatchCode: string;
+      nextBatchCode: string;
+      waitingBatchCount: number;
+      calledCount: number;
+    }
+  >;
 }
 
 export interface WorkerActivityRecord {
@@ -153,6 +194,9 @@ export interface WorkerActivityRecord {
     | "BATCH_EVENT"
     | "INCIDENT"
     | "STAFF_SIGNOUT"
+    | "STAFF_LOGIN"
+    | "STAFF_RIDE_SWITCH"
+    | "STAFF_AUTO_CLOCKOUT"
     | "PASSWORD_CHANGED";
   referenceCode: string;
   summary: string;

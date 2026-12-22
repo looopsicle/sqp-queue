@@ -5,6 +5,7 @@ import { ModalDialog } from "../../../components/ModalDialog";
 import { useAccessibleFormValidation } from "../../../components/admin/useAccessibleFormValidation";
 import {
   AdminAttractionSummary,
+  AdminShiftPolicy,
   AdminStaffMember,
   adminFetch,
   downloadCsvFile,
@@ -73,6 +74,18 @@ export default function AccountsPage() {
   const [deleteTarget, setDeleteTarget] = useState<AdminStaffMember | null>(null);
   const [form, setForm] = useState<StaffFormState>(EMPTY_STAFF_FORM);
 
+  // Shift Cutoff & Idle Auto-Clock-Out Policy
+  const [shiftPolicy, setShiftPolicy] = useState<AdminShiftPolicy>({
+    autoClockOutEnabled: true,
+    idleTimeoutMinutes: 60,
+    shiftCutoffTimesWib: [],
+    enforceParkCloseCutoff: true,
+    updatedAt: "",
+    updatedByStaffId: null,
+  });
+  const [shiftCutoffsInput, setShiftCutoffsInput] = useState("");
+  const [savingShiftPolicy, setSavingShiftPolicy] = useState(false);
+
   const addFormRef = useRef<HTMLFormElement | null>(null);
   const editFormRef = useRef<HTMLFormElement | null>(null);
   useAccessibleFormValidation(addFormRef, addOpen);
@@ -85,12 +98,13 @@ export default function AccountsPage() {
     });
     if (searchQ.trim()) staffParams.set("q", searchQ.trim());
 
-    const [staffRes, attrRes, accRes] = await Promise.all([
+    const [staffRes, attrRes, accRes, policyRes] = await Promise.all([
       adminFetch<{ staff: AdminStaffMember[] }>(
         `/api/admin/staff?${staffParams.toString()}`
       ),
       adminFetch<{ attractions: AdminAttractionSummary[] }>("/api/admin/attractions"),
       adminFetch<AccountsResponse>("/api/admin/accounts"),
+      adminFetch<AdminShiftPolicy>("/api/admin/settings/shift-policy"),
     ]);
 
     if (!staffRes.ok || !staffRes.data) {
@@ -108,7 +122,34 @@ export default function AccountsPage() {
     if (accRes.ok && accRes.data) {
       setAccountsData(accRes.data);
     }
+    if (policyRes.ok && policyRes.data) {
+      setShiftPolicy(policyRes.data);
+      setShiftCutoffsInput(policyRes.data.shiftCutoffTimesWib.join(", "));
+    }
   }, [wahanaFilter, statusFilter, searchQ]);
+
+  async function handleSaveShiftPolicy(e: React.FormEvent) {
+    e.preventDefault();
+    setSavingShiftPolicy(true);
+    setError("");
+    const res = await adminFetch<AdminShiftPolicy>("/api/admin/settings/shift-policy", {
+      method: "PATCH",
+      body: JSON.stringify({
+        autoClockOutEnabled: shiftPolicy.autoClockOutEnabled,
+        idleTimeoutMinutes: shiftPolicy.idleTimeoutMinutes,
+        shiftCutoffTimesWib: shiftCutoffsInput,
+        enforceParkCloseCutoff: shiftPolicy.enforceParkCloseCutoff,
+      }),
+    });
+    setSavingShiftPolicy(false);
+    if (!res.ok || !res.data) {
+      setError(res.error || "Gagal menyimpan kebijakan shift petugas.");
+      return;
+    }
+    setShiftPolicy(res.data);
+    setShiftCutoffsInput(res.data.shiftCutoffTimesWib.join(", "));
+    setFeedback("Kebijakan auto clock-out & batas shift petugas berhasil disimpan.");
+  }
 
   useEffect(() => {
     const t = window.setTimeout(() => {
@@ -345,6 +386,95 @@ export default function AccountsPage() {
           </button>
         </div>
       </div>
+
+      {tab === "staff" && (
+        <form
+          onSubmit={(e) => void handleSaveShiftPolicy(e)}
+          className="rounded-[14px] border border-[#DCE6D5] bg-[#F6FAF3] p-4 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <h2 className="text-sm font-extrabold text-[#183F2A]">
+                Pengaturan Jam Shift & Auto Clock-Out Petugas
+              </h2>
+              <p className="text-xs text-[#5B6B82]">
+                Otomatis mengeluarkan sesi petugas yang idle atau melewati jam akhir shift dan mengirim notifikasi ke Super Admin.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-2 text-xs font-bold text-[#183F2A] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={shiftPolicy.autoClockOutEnabled}
+                onChange={(e) =>
+                  setShiftPolicy((p) => ({
+                    ...p,
+                    autoClockOutEnabled: e.target.checked,
+                  }))
+                }
+                className="accent-[#4D8B45] h-4 w-4"
+              />
+              Aktifkan Auto Clock-Out
+            </label>
+          </div>
+          <div className="grid gap-3 sm:grid-cols-3 items-end">
+            <div>
+              <label htmlFor="shift-idle-min" className="block text-xs font-bold text-[#5B6B82]">
+                Batas Idle (menit)
+              </label>
+              <input
+                id="shift-idle-min"
+                type="number"
+                min={5}
+                max={480}
+                value={shiftPolicy.idleTimeoutMinutes}
+                onChange={(e) =>
+                  setShiftPolicy((p) => ({
+                    ...p,
+                    idleTimeoutMinutes: Number(e.target.value) || 60,
+                  }))
+                }
+                className="mt-1 w-full rounded-lg border border-[#DCE4D8] bg-white px-3 py-2 text-sm font-semibold"
+              />
+            </div>
+            <div>
+              <label htmlFor="shift-cutoffs" className="block text-xs font-bold text-[#5B6B82]">
+                Jam Akhir Shift WIB (pisah koma)
+              </label>
+              <input
+                id="shift-cutoffs"
+                type="text"
+                value={shiftCutoffsInput}
+                onChange={(e) => setShiftCutoffsInput(e.target.value)}
+                placeholder="contoh: 13:00, 17:00"
+                className="mt-1 w-full rounded-lg border border-[#DCE4D8] bg-white px-3 py-2 text-sm font-semibold"
+              />
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#33445E] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={shiftPolicy.enforceParkCloseCutoff}
+                  onChange={(e) =>
+                    setShiftPolicy((p) => ({
+                      ...p,
+                      enforceParkCloseCutoff: e.target.checked,
+                    }))
+                  }
+                  className="accent-[#4D8B45]"
+                />
+                Ikuti jam tutup taman
+              </label>
+              <button
+                type="submit"
+                disabled={savingShiftPolicy}
+                className="rounded-lg bg-[#4D8B45] hover:bg-[#3e7237] px-4 py-2 text-xs font-bold text-white cursor-pointer disabled:opacity-60"
+              >
+                {savingShiftPolicy ? "Menyimpan..." : "Simpan Kebijakan"}
+              </button>
+            </div>
+          </div>
+        </form>
+      )}
 
       {tab === "staff" && (
         <div className="grid gap-3 rounded-[14px] border border-[#E4E8EE] bg-white p-4 sm:grid-cols-3">

@@ -86,32 +86,35 @@ export function WorkerTopBar({
       : "bg-[#FDECE9] text-[#9B2C20] border-[#C94B3C]/40";
 
   return (
-    <header className="bg-white border-b border-[#DFE8DD] px-5 md:px-7 py-4 flex flex-wrap items-center justify-between gap-3">
-      <div className="flex items-center gap-3">
+    <header className="bg-white border-b border-[#DFE8DD] px-3.5 md:px-7 py-2.5 md:py-4 flex flex-wrap items-center justify-between gap-2 md:gap-3">
+      <div className="flex items-center gap-2 md:gap-3 min-w-0">
         {showBackButton && onNavigateBack && (
           <button
             type="button"
             onClick={onNavigateBack}
-            className="bg-[#F7F9F6] hover:bg-[#EDF6E8] border border-[#DFE8DD] text-[#183F2A] font-bold text-[13.5px] px-4 py-2 rounded-xl cursor-pointer"
+            className="bg-[#F7F9F6] hover:bg-[#EDF6E8] border border-[#DFE8DD] text-[#183F2A] font-bold text-[12px] md:text-[13.5px] px-3 md:px-4 py-1.5 md:py-2 rounded-xl cursor-pointer shrink-0"
           >
-            ← Kembali
+            ←
+            <span className="hidden sm:inline"> Kembali</span>
           </button>
         )}
-        <div>
-          <h1 className="font-bold text-[21px] md:text-[24px] text-[#183F2A] leading-tight">
+        <div className="min-w-0">
+          <h1 className="font-bold text-[17px] md:text-[24px] text-[#183F2A] leading-tight truncate">
             {title}
           </h1>
-          <p className="text-[13.5px] text-[#617368] mt-0.5">{subtitle}</p>
+          <p className="hidden sm:block text-[12.5px] md:text-[13.5px] text-[#617368] mt-0.5 truncate">
+            {subtitle}
+          </p>
         </div>
       </div>
 
-      <div className="flex items-center gap-2 flex-wrap">
+      <div className="flex items-center gap-1.5 md:gap-2 flex-wrap shrink-0">
         <span
-          className={`border font-extrabold text-[12px] px-3 py-1 rounded-full ${statusClasses}`}
+          className={`border font-extrabold text-[11px] md:text-[12px] px-2.5 md:px-3 py-0.5 md:py-1 rounded-full ${statusClasses}`}
         >
-          Status: {operationalStatus}
+          {operationalStatus}
         </span>
-        <span className="bg-[#EDF6E8] text-[#183F2A] font-bold text-[13px] px-4 py-1.5 rounded-full">
+        <span className="hidden sm:inline-block bg-[#EDF6E8] text-[#183F2A] font-bold text-[12px] md:text-[13px] px-3 md:px-4 py-1 md:py-1.5 rounded-full">
           {meta.headerBadgeLabel}
         </span>
       </div>

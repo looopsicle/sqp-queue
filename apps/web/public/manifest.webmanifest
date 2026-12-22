@@ -1,0 +1,25 @@
+{
+  "name": "Scientia Square Park — Virtual Queue",
+  "short_name": "SQP Queue",
+  "description": "Manage attraction tickets, live virtual queues, and turn alerts at Scientia Square Park.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#FFFFFF",
+  "theme_color": "#4D8B45",
+  "icons": [
+    {
+      "src": "/assets/visitor/sqp-park-logo.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/visitor/sqp-park-logo.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    }
+  ]
+}

@@ -1,5 +1,11 @@
 import crypto from "node:crypto";
-import { AttractionId, WorkerQrAttractionId } from "../data/dbTypes.js";
+import {
+  AdventureRopesStationQueueId,
+  AdventureRopesSubId,
+  AttractionId,
+  QueueStationId,
+  WorkerQrAttractionId,
+} from "../data/dbTypes.js";
 import { isTimeBasedTicketingEnabledSync } from "./parkSettingsService.js";
 
 const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
@@ -62,6 +68,141 @@ export function isValidAttractionId(value: string): value is AttractionId {
     value === "adventure-ropes" ||
     value === "wall-climbing"
   );
+}
+
+export const ROPES_SUB_ACTIVITIES: readonly AdventureRopesSubId[] = [
+  "kiddy-rope",
+  "rope-course",
+  "roll-glider",
+];
+
+export const ROPES_STATION_QUERY_IDS: readonly string[] = [
+  "adventure-ropes",
+  "adventure-ropes:kiddy-rope",
+  "adventure-ropes:rope-course",
+  "adventure-ropes:roll-glider",
+];
+
+export interface StationQueueMetadata {
+  stationId: QueueStationId;
+  parentAttractionId: AttractionId;
+  subActivityId: AdventureRopesSubId | null;
+  displayName: string;
+  shortLabel: string;
+  batchPrefix: string;
+}
+
+export const STATION_QUEUE_META: Record<QueueStationId, StationQueueMetadata> = {
+  "sqp-express": {
+    stationId: "sqp-express",
+    parentAttractionId: "sqp-express",
+    subActivityId: null,
+    displayName: "SQP Express",
+    shortLabel: "SQP Express",
+    batchPrefix: "B",
+  },
+  "wall-climbing": {
+    stationId: "wall-climbing",
+    parentAttractionId: "wall-climbing",
+    subActivityId: null,
+    displayName: "Wall Climbing",
+    shortLabel: "Wall Climbing",
+    batchPrefix: "A",
+  },
+  "adventure-ropes": {
+    stationId: "adventure-ropes:roll-glider",
+    parentAttractionId: "adventure-ropes",
+    subActivityId: "roll-glider",
+    displayName: "Adventure Ropes — Roll Glider",
+    shortLabel: "Roll Glider",
+    batchPrefix: "RG",
+  },
+  "adventure-ropes:kiddy-rope": {
+    stationId: "adventure-ropes:kiddy-rope",
+    parentAttractionId: "adventure-ropes",
+    subActivityId: "kiddy-rope",
+    displayName: "Adventure Ropes — Kiddy Rope",
+    shortLabel: "Kiddy Rope",
+    batchPrefix: "KR",
+  },
+  "adventure-ropes:rope-course": {
+    stationId: "adventure-ropes:rope-course",
+    parentAttractionId: "adventure-ropes",
+    subActivityId: "rope-course",
+    displayName: "Adventure Ropes — Rope Course",
+    shortLabel: "Rope Course",
+    batchPrefix: "RC",
+  },
+  "adventure-ropes:roll-glider": {
+    stationId: "adventure-ropes:roll-glider",
+    parentAttractionId: "adventure-ropes",
+    subActivityId: "roll-glider",
+    displayName: "Adventure Ropes — Roll Glider",
+    shortLabel: "Roll Glider",
+    batchPrefix: "RG",
+  },
+};
+
+export function isValidRopesSubActivityId(
+  value: unknown
+): value is AdventureRopesSubId {
+  return (
+    value === "kiddy-rope" ||
+    value === "rope-course" ||
+    value === "roll-glider"
+  );
+}
+
+export function toRopesStationQueueId(
+  subId: AdventureRopesSubId
+): AdventureRopesStationQueueId {
+  return `adventure-ropes:${subId}`;
+}
+
+export function parseStationQueueId(stationId: string): StationQueueMetadata {
+  if (stationId in STATION_QUEUE_META) {
+    return STATION_QUEUE_META[stationId as QueueStationId];
+  }
+  return STATION_QUEUE_META["sqp-express"];
+}
+
+export function isValidQueueStationForRide(
+  stationId: string,
+  rideId: AttractionId
+): boolean {
+  const parsed = parseStationQueueId(stationId);
+  return parsed.parentAttractionId === rideId;
+}
+
+export function getStationQueryFilterIds(
+  parentAttractionId: AttractionId,
+  subActivityId?: AdventureRopesSubId | undefined
+): string[] {
+  if (parentAttractionId !== "adventure-ropes") {
+    return [parentAttractionId];
+  }
+  const sub = subActivityId ?? "roll-glider";
+  if (sub === "roll-glider") {
+    return ["adventure-ropes:roll-glider", "adventure-ropes"];
+  }
+  return [toRopesStationQueueId(sub)];
+}
+
+export function computeEligibleRopesCourses(input: {
+  adultCount: number;
+  childCount: number;
+  activityName?: string | null | undefined;
+}): AdventureRopesSubId[] {
+  if (input.activityName === "Roll Glider Only") {
+    return ["roll-glider"];
+  }
+  const courses: AdventureRopesSubId[] = [];
+  if (input.childCount > 0 || input.adultCount <= 0) {
+    courses.push("kiddy-rope");
+  }
+  courses.push("rope-course");
+  courses.push("roll-glider");
+  return courses;
 }
 
 export function isQrCapableAttraction(

@@ -6,6 +6,7 @@ import {
   requireQrCapableStaff,
   requireStaffAuth,
 } from "../../middleware/requireStaffAuth.js";
+import { isAttractionVisible } from "../../lib/featureFlags.js";
 import {
   RIDE_METADATA,
   computeSameDayExpiryWib,
@@ -14,6 +15,7 @@ import {
   isPastParkCloseWib,
   isQrCapableAttraction,
   isQrExpired,
+  isValidRopesSubActivityId,
   resolveParticipantCapConfig,
 } from "../../lib/workerRules.js";
 import {
@@ -32,9 +34,11 @@ import {
 } from "../../lib/workerQueueService.js";
 import { resolveEffectiveRideVisitMode } from "../../lib/superAdminCatalog.js";
 import {
+  AdventureRopesSubId,
   AttractionId,
   QrCreationSource,
   RideOperationalStatus,
+  RopesTicketScope,
   WorkerActivityRecord,
   WorkerConfigPayload,
   WorkerSimulationConcurrency,
@@ -74,6 +78,7 @@ function consumeOcrVerification(staffId: string, receiptNumber?: string | null):
 import {
   getParkTicketingSettings,
   getParkWeatherSettings,
+  recordStaffSessionInteraction,
   setAdventureRopesRainSuspended,
   setTimeBasedTicketingEnabled,
 } from "../../lib/parkSettingsService.js";
@@ -167,6 +172,19 @@ router.get("/config", async (req: AuthenticatedRequest, res: Response) => {
       peakBatchDurationMin: visitMode.peakBatchDurationMin,
       offPeakBatchCapacity: visitMode.offPeakBatchCapacity,
       offPeakBatchDurationMin: visitMode.offPeakBatchDurationMin,
+      availableAttractions: (
+        ["sqp-express", "adventure-ropes", "wall-climbing"] as AttractionId[]
+      )
+        .filter((id) => isAttractionVisible(id))
+        .map((id) => ({
+          id,
+          displayName: RIDE_METADATA[id].displayName,
+          badgeLabel: RIDE_METADATA[id].badgeLabel,
+          canIssueQr: RIDE_METADATA[id].canIssueQr,
+        })),
+      ...(req.staffShiftWarning
+        ? { shiftWarning: req.staffShiftWarning }
+        : {}),
     };
 
     return res.status(200).json(payload);
@@ -269,6 +287,9 @@ router.post(
       if (result.orderNumber) {
         recordOcrVerification(staff.id, result.orderNumber);
       }
+      if (req.staffSessionId) {
+        void recordStaffSessionInteraction(req.staffSessionId);
+      }
 
       return res.status(200).json(result);
     } catch (err) {
@@ -309,6 +330,7 @@ router.post(
         childCount?: number;
         bundlingName?: string;
         creationSource?: string;
+        ropesActivityScope?: RopesTicketScope;
         targetOrigin?: string;
       };
 
@@ -330,9 +352,16 @@ router.post(
         childCount: body.childCount ?? 0,
         bundlingName: body.bundlingName,
         creationSource: resolvedCreationSource,
+        ropesActivityScope:
+          body.ropesActivityScope === "roll-glider-only"
+            ? "roll-glider-only"
+            : "all-three",
         issuedByWorker: staff.username,
         staffAccountId: staff.id,
       });
+      if (req.staffSessionId) {
+        void recordStaffSessionInteraction(req.staffSessionId);
+      }
 
       if (!result.ok || !result.qr) {
         return res
@@ -352,7 +381,10 @@ router.post(
         claimUrl: pngInfo.claimUrl,
       };
 
-      return res.status(201).json({ qr: savedQr, qrs: allQrs });
+      if (req.staffSessionId) {
+      void recordStaffSessionInteraction(req.staffSessionId);
+    }
+    return res.status(201).json({ qr: savedQr, qrs: allQrs });
     } catch (err) {
       console.error("POST /api/worker/qr failed:", err);
       return res.status(400).json({ error: "Gagal menerbitkan tiket QR." });
@@ -635,6 +667,9 @@ router.patch(
       const origin = resolveRequestOrigin(req);
       const qrs = await listWorkerQrTicketsWithPng(origin, attrId);
       const updatedQr = qrs.find((q) => q.id === existing.id);
+      if (req.staffSessionId) {
+        void recordStaffSessionInteraction(req.staffSessionId);
+      }
 
       return res.status(200).json({
         ok: true,
@@ -648,9 +683,13 @@ router.patch(
   }
 );
 
-async function buildFullQueueSnapshot(attrId: AttractionId, origin: string) {
+async function buildFullQueueSnapshot(
+  attrId: AttractionId,
+  origin: string,
+  subActivityId?: AdventureRopesSubId | undefined
+) {
   const [snapshot, qrRows, freePassCount] = await Promise.all([
-    getRideQueueSnapshot(attrId),
+    getRideQueueSnapshot(attrId, subActivityId),
     isQrCapableAttraction(attrId)
       ? listWorkerQrTicketsWithPng(origin, attrId)
       : Promise.resolve([]),
@@ -677,9 +716,15 @@ async function buildFullQueueSnapshot(attrId: AttractionId, origin: string) {
 router.get("/queue", async (req: AuthenticatedRequest, res: Response) => {
   try {
     const staff = req.staff!;
+    const rawStation =
+      typeof req.query.station === "string" ? req.query.station.trim() : "";
+    const subActivityId = isValidRopesSubActivityId(rawStation)
+      ? rawStation
+      : undefined;
     const { snapshot } = await buildFullQueueSnapshot(
       staff.assignedAttractionId,
-      resolveRequestOrigin(req)
+      resolveRequestOrigin(req),
+      subActivityId
     );
     return res.status(200).json(snapshot);
   } catch (err) {
@@ -720,8 +765,19 @@ router.patch(
         status: nextStatus,
         staffAccountId: staff.id,
       });
+      if (req.staffSessionId) {
+        void recordStaffSessionInteraction(req.staffSessionId);
+      }
 
-      const snapshot = await getRideQueueSnapshot(staff.assignedAttractionId);
+      const rawStation =
+        typeof body.attractionId === "string" ? body.attractionId : "";
+      const subActivityId = isValidRopesSubActivityId(rawStation)
+        ? rawStation
+        : undefined;
+      const snapshot = await getRideQueueSnapshot(
+        staff.assignedAttractionId,
+        subActivityId
+      );
       return res.status(200).json(snapshot);
     } catch (err) {
       console.error("PATCH /api/worker/queue/status failed:", err);
@@ -741,7 +797,11 @@ router.post(
         action?: QueueActionType;
         entryId?: string;
         outcome?: "COMPLETED" | "MISSED";
+        subActivityId?: string;
       };
+      const subActivityId = isValidRopesSubActivityId(body.subActivityId)
+        ? body.subActivityId
+        : undefined;
 
       const adv =
         body.action === "CALL" ||
@@ -749,17 +809,25 @@ router.post(
         body.action === "COMPLETE"
           ? await performRideQueueAction({
               attractionId: staff.assignedAttractionId,
+              subActivityId,
               action: body.action,
               entryId: body.entryId,
               staffAccountId: staff.id,
             })
           : await advanceRideQueueTurn({
               attractionId: staff.assignedAttractionId,
+              subActivityId,
               outcome: body.outcome === "MISSED" ? "MISSED" : "COMPLETED",
               staffAccountId: staff.id,
             });
+      if (req.staffSessionId) {
+        void recordStaffSessionInteraction(req.staffSessionId);
+      }
 
-      const snapshot = await getRideQueueSnapshot(staff.assignedAttractionId);
+      const snapshot = await getRideQueueSnapshot(
+        staff.assignedAttractionId,
+        subActivityId
+      );
       return res.status(200).json({
         ...snapshot,
         advanceResult: adv,
@@ -906,6 +974,9 @@ router.post("/incidents", async (req: AuthenticatedRequest, res: Response) => {
       return incident;
     });
 
+    if (req.staffSessionId) {
+      void recordStaffSessionInteraction(req.staffSessionId);
+    }
     return res.status(201).json({
       ok: true,
       incident: {

@@ -1,7 +1,16 @@
 import { Router, Request, Response } from "express";
 import { prisma } from "../../lib/prisma.js";
-import { StaffProfilePublic } from "../../data/dbTypes.js";
+import { isAttractionVisible } from "../../lib/featureFlags.js";
+import { AttractionId, StaffProfilePublic } from "../../data/dbTypes.js";
 import {
+  clearStaffSessionInteraction,
+  evaluateStaffSessionShiftExpiry,
+  getParkShiftPolicySettings,
+  getParkTicketingSettings,
+  recordStaffSessionInteraction,
+} from "../../lib/parkSettingsService.js";
+import {
+  RIDE_METADATA,
   generateSessionToken,
   hashPassword,
   hashSessionToken,
@@ -13,6 +22,7 @@ import {
   AuthenticatedRequest,
   STAFF_COOKIE_NAME,
   requireStaffAuth,
+  resolveStaffSessionDetailed,
   resolveStaffSessionFromRequest,
 } from "../../middleware/requireStaffAuth.js";
 
@@ -49,10 +59,12 @@ router.post("/login", async (req: Request, res: Response) => {
     const body = (req.body ?? {}) as {
       identifier?: string;
       password?: string;
+      selectedAttractionId?: string;
     };
 
     const identifier = (body.identifier || "").trim();
     const password = body.password || "";
+    const selectedAttrRaw = (body.selectedAttractionId || "").trim();
 
     if (!identifier || !password) {
       return res
@@ -86,17 +98,62 @@ router.post("/login", async (req: Request, res: Response) => {
       });
     }
 
+    let activeStaff = staff;
+    if (selectedAttrRaw) {
+      if (
+        !isValidAttractionId(selectedAttrRaw) ||
+        !isAttractionVisible(selectedAttrRaw)
+      ) {
+        return res.status(400).json({
+          error: "Wahana shift yang dipilih tidak tersedia.",
+        });
+      }
+      if (selectedAttrRaw !== staff.assignedAttractionId) {
+        activeStaff = await prisma.staffAccount.update({
+          where: { id: staff.id },
+          data: { assignedAttractionId: selectedAttrRaw },
+        });
+      }
+    }
+
+    const activeAttr: AttractionId = isValidAttractionId(
+      activeStaff.assignedAttractionId
+    )
+      ? activeStaff.assignedAttractionId
+      : "sqp-express";
+
     const rawToken = generateSessionToken();
     const tokenHash = hashSessionToken(rawToken);
     const expiresAt = new Date(Date.now() + SESSION_TTL_MS);
 
-    await prisma.staffSession.create({
+    const createdSession = await prisma.staffSession.create({
       data: {
-        staffAccountId: staff.id,
+        staffAccountId: activeStaff.id,
         tokenHash,
         expiresAt,
       },
     });
+
+    await recordStaffSessionInteraction(createdSession.id);
+
+    await prisma.workerActivityLog
+      .create({
+        data: {
+          attractionId: activeAttr,
+          staffAccountId: activeStaff.id,
+          category: "STAFF_LOGIN",
+          referenceCode: "LOGIN",
+          summary: `${activeStaff.fullName} (${activeStaff.username}) mulai bertugas di ${RIDE_METADATA[activeAttr].displayName}`,
+          statusBadge: "UNREAD",
+          metadataJson: JSON.stringify({
+            attractionId: activeAttr,
+            previousAttractionId: staff.assignedAttractionId,
+            staffUsername: activeStaff.username,
+            staffFullName: activeStaff.fullName,
+          }),
+        },
+      })
+      .catch(() => undefined);
 
     const isHttps =
       req.secure ||
@@ -112,7 +169,7 @@ router.post("/login", async (req: Request, res: Response) => {
 
     return res.status(200).json({
       authenticated: true,
-      staff: sanitizeStaff(staff),
+      staff: sanitizeStaff(activeStaff),
     });
   } catch (err) {
     console.error("POST /api/worker/auth/login failed:", err);
@@ -128,6 +185,7 @@ router.post("/logout", async (req: Request, res: Response) => {
     const note = (body.note || "").trim().slice(0, 300);
 
     if (resolved?.staff) {
+      await clearStaffSessionInteraction(resolved.sessionId);
       await prisma.workerActivityLog.create({
         data: {
           attractionId: resolved.staff.assignedAttractionId,
@@ -233,15 +291,127 @@ router.post(
   }
 );
 
+router.post(
+  "/switch-ride",
+  requireStaffAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const staff = req.staff!;
+      const body = (req.body ?? {}) as {
+        attractionId?: string;
+        note?: string;
+      };
+      const targetAttrRaw = (body.attractionId || "").trim();
+      const note = (body.note || "").trim().slice(0, 200);
+
+      if (
+        !isValidAttractionId(targetAttrRaw) ||
+        !isAttractionVisible(targetAttrRaw)
+      ) {
+        return res.status(400).json({
+          error: "Wahana tujuan tidak valid atau sedang disembunyikan.",
+        });
+      }
+
+      if (targetAttrRaw === staff.assignedAttractionId) {
+        return res.status(200).json({ ok: true, staff });
+      }
+
+      const prevAttr = staff.assignedAttractionId;
+      const updated = await prisma.staffAccount.update({
+        where: { id: staff.id },
+        data: { assignedAttractionId: targetAttrRaw },
+      });
+
+      if (req.staffSessionId) {
+        await recordStaffSessionInteraction(req.staffSessionId);
+      }
+
+      await prisma.workerActivityLog.create({
+        data: {
+          attractionId: targetAttrRaw,
+          staffAccountId: staff.id,
+          category: "STAFF_RIDE_SWITCH",
+          referenceCode: `${prevAttr}->${targetAttrRaw}`,
+          summary: `${staff.fullName} (${staff.username}) pindah wahana dari ${RIDE_METADATA[prevAttr].displayName} ke ${RIDE_METADATA[targetAttrRaw].displayName}${note ? ` (${note})` : ""}`,
+          statusBadge: "UNREAD",
+          metadataJson: JSON.stringify({
+            fromAttractionId: prevAttr,
+            toAttractionId: targetAttrRaw,
+            note,
+            staffUsername: staff.username,
+            staffFullName: staff.fullName,
+          }),
+        },
+      });
+
+      return res.status(200).json({
+        ok: true,
+        staff: sanitizeStaff(updated),
+      });
+    } catch (err) {
+      console.error("POST /api/worker/auth/switch-ride failed:", err);
+      return res.status(500).json({ error: "Gagal berpindah wahana." });
+    }
+  }
+);
+
+router.post(
+  "/heartbeat",
+  requireStaffAuth,
+  async (req: AuthenticatedRequest, res: Response) => {
+    try {
+      const sessionId = req.staffSessionId!;
+      const now = new Date();
+      await recordStaffSessionInteraction(sessionId, now);
+      const [session, policy, ticketing] = await Promise.all([
+        prisma.staffSession.findUnique({ where: { id: sessionId } }),
+        getParkShiftPolicySettings(),
+        getParkTicketingSettings(),
+      ]);
+      const evalResult = evaluateStaffSessionShiftExpiry({
+        sessionCreatedAt: session?.createdAt ?? now,
+        lastInteractionMs: now.getTime(),
+        now,
+        policy,
+        timeBasedTicketingEnabled: ticketing.timeBasedTicketingEnabled,
+      });
+      return res.status(200).json({
+        ok: true,
+        shiftWarning: {
+          autoClockOutEnabled: policy.autoClockOutEnabled,
+          secondsRemaining: evalResult.secondsRemaining,
+          reason: evalResult.reason,
+          ...(evalResult.nextCutoffLabelWib
+            ? { nextCutoffLabelWib: evalResult.nextCutoffLabelWib }
+            : {}),
+        },
+      });
+    } catch (err) {
+      console.error("POST /api/worker/auth/heartbeat failed:", err);
+      return res.status(500).json({ error: "Gagal memperbarui aktivitas sesi." });
+    }
+  }
+);
+
 router.get("/me", async (req: Request, res: Response) => {
   try {
-    const resolved = await resolveStaffSessionFromRequest(req);
-    if (!resolved) {
+    const resolved = await resolveStaffSessionDetailed(req);
+    if (resolved.status === "auto_clockout") {
+      res.clearCookie(STAFF_COOKIE_NAME, { path: "/" });
+      return res.status(200).json({
+        authenticated: false,
+        staff: null,
+        autoClockOutReason: resolved.reasonMessage,
+      });
+    }
+    if (resolved.status !== "ok") {
       return res.status(200).json({ authenticated: false, staff: null });
     }
     return res.status(200).json({
       authenticated: true,
       staff: resolved.staff,
+      shiftWarning: resolved.shiftWarning,
     });
   } catch (err) {
     console.error("GET /api/worker/auth/me failed:", err);

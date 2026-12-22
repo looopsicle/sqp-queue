@@ -111,8 +111,18 @@ export interface AdminVisitModePolicy {
   updatedAt: string;
 }
 
+export interface AdminShiftPolicy {
+  autoClockOutEnabled: boolean;
+  idleTimeoutMinutes: number;
+  shiftCutoffTimesWib: string[];
+  enforceParkCloseCutoff: boolean;
+  updatedAt: string;
+  updatedByStaffId: string | null;
+}
+
 export interface AdminSignOutAlert {
   id: string;
+  category?: string;
   staffName: string;
   staffUsername: string;
   attractionId: string;

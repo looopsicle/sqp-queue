@@ -1,5 +1,35 @@
 export type AttractionId = "sqp-express" | "wall-climbing" | "adventure-ropes";
 
+export type AdventureRopesSubId = "kiddy-rope" | "rope-course" | "roll-glider";
+
+export type AdventureRopesStationQueueId =
+  | "adventure-ropes:kiddy-rope"
+  | "adventure-ropes:rope-course"
+  | "adventure-ropes:roll-glider";
+
+export type QueueStationId = AttractionId | AdventureRopesStationQueueId;
+
+export type RopesTicketScope = "all-three" | "roll-glider-only";
+
+export interface SubCourseQueueState {
+  subActivityId: AdventureRopesSubId;
+  stationQueueId: AdventureRopesStationQueueId;
+  eligible: boolean;
+  ineligibleReason?: string;
+  defaultPartySize: number;
+  maxPartySize: number;
+  partySize: number;
+  completed: boolean;
+  queueStatus: TicketQueueStatus;
+  queuePosition: string;
+  queueNodes: string[];
+  queueCallStatus?: "QUEUED" | "CALLED" | "COMPLETED" | "MISSED";
+  calledAt?: string;
+  calledTicketNumber?: string;
+  peopleAheadCount?: number;
+  estimatedWaitMinutes?: number;
+}
+
 export interface AttractionRequirement {
   icon: string;
   label: string;
@@ -72,6 +102,11 @@ export interface VisitorTicket {
   queueCallStatus?: "QUEUED" | "CALLED" | "COMPLETED" | "MISSED";
   calledAt?: string;
   calledTicketNumber?: string;
+  adultCount?: number;
+  childCount?: number;
+  totalParticipants?: number;
+  ropesScope?: RopesTicketScope;
+  subQueues?: Record<AdventureRopesSubId, SubCourseQueueState>;
 }
 
 export interface SampleReceiptPreset {

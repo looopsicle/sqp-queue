@@ -65,7 +65,6 @@ function buildSimulatedWallClimbingTicket(
   holderName: string,
   idx: number
 ): DbVisitorTicket {
-  const numSuffix = String(10 + (idx % 90)).padStart(2, "0");
   return {
     id: `tkt-sim-wc-${Date.now()}-${idx}-${Math.floor(Math.random() * 1000)}`,
     accountId: SIMULATOR_ACCOUNT_ID,
@@ -86,8 +85,8 @@ function buildSimulatedWallClimbingTicket(
       "Full safety harness & helmet rental",
     ],
     queueStatus: "not_joined",
-    queuePosition: `W1N${numSuffix}`,
-    queueNodes: ["W1N06", "W1N07", "YOU"],
+    queuePosition: "-",
+    queueNodes: ["YOU"],
     estimatedBoardingTime: "16:45",
     joinedQueueAt: "15.30",
     createdAt: new Date().toISOString(),

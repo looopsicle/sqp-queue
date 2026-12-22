@@ -2,7 +2,9 @@
 
 import React, { useCallback, useEffect, useRef, useState } from "react";
 import {
+  AdventureRopesSubId,
   RideOperationalStatus,
+  RopesTicketScope,
   WorkerConfigPayload,
   WorkerOcrResponse,
   WorkerQrAttractionId,
@@ -13,6 +15,8 @@ import {
   WorkerSimulationReport,
   WorkerSimulationResponse,
 } from "../../data/dbTypes";
+import { AttractionId } from "../../data/visitorData";
+import { isAttractionVisible } from "../../lib/featureFlags";
 import {
   DEFAULT_LAN_HOST,
   renderQrTicketCardPngDataUrl,
@@ -86,6 +90,23 @@ export default function WorkerPortalPage() {
     string | null
   >(null);
   const [selectedBundling, setSelectedBundling] = useState("");
+  const [ropesActivityScope, setRopesActivityScope] =
+    useState<RopesTicketScope>("all-three");
+  const [activeRopesStation, setActiveRopesStation] =
+    useState<AdventureRopesSubId>("roll-glider");
+  const [autoClockOutNotice, setAutoClockOutNotice] = useState<string | null>(
+    null
+  );
+  const [showSwitchRideModal, setShowSwitchRideModal] = useState(false);
+  const [switchRideTarget, setSwitchRideTarget] =
+    useState<AttractionId>("sqp-express");
+  const [switchRideNote, setSwitchRideNote] = useState("");
+  const [isSwitchingRide, setIsSwitchingRide] = useState(false);
+  const lastHeartbeatSentAtRef = useRef<number>(0);
+  const activeRopesStationRef = useRef<AdventureRopesSubId>("roll-glider");
+  useEffect(() => {
+    activeRopesStationRef.current = activeRopesStation;
+  }, [activeRopesStation]);
   const [adultCount, setAdultCount] = useState(2);
   const [childCount, setChildCount] = useState(1);
   const [isSubmittingQr, setIsSubmittingQr] = useState(false);
@@ -162,22 +183,37 @@ export default function WorkerPortalPage() {
     setBuatTiketSubView("scan");
   }, []);
 
-  const loadWorkerWorkspaceData = useCallback(async () => {
-    const cfgRes = await fetch("/api/worker/config", { cache: "no-store" });
-    if (cfgRes.status === 401) {
-      setConfig(null);
-      return;
-    }
-    if (!cfgRes.ok) return;
-    const cfgData = (await cfgRes.json()) as WorkerConfigPayload;
-    setConfig(cfgData);
+  const loadWorkerWorkspaceData = useCallback(
+    async (stationOverride?: AdventureRopesSubId) => {
+      const cfgRes = await fetch("/api/worker/config", { cache: "no-store" });
+      if (cfgRes.status === 401) {
+        const errBody = (await cfgRes.json().catch(() => ({}))) as {
+          code?: string;
+          error?: string;
+        };
+        if (errBody.code === "SHIFT_AUTO_CLOCKOUT") {
+          setAutoClockOutNotice(
+            errBody.error || "Sesi shift berakhir otomatis."
+          );
+        }
+        setConfig(null);
+        return;
+      }
+      if (!cfgRes.ok) return;
+      const cfgData = (await cfgRes.json()) as WorkerConfigPayload;
+      setConfig(cfgData);
 
-    const [queueRes, qrRes] = await Promise.all([
-      fetch("/api/worker/queue", { cache: "no-store" }),
-      cfgData.canIssueQr
-        ? fetch("/api/worker/qr", { cache: "no-store" })
-        : Promise.resolve(null),
-    ]);
+      const stationParam =
+        cfgData.staff.assignedAttractionId === "adventure-ropes"
+          ? `?station=${encodeURIComponent(stationOverride ?? activeRopesStationRef.current)}`
+          : "";
+
+      const [queueRes, qrRes] = await Promise.all([
+        fetch(`/api/worker/queue${stationParam}`, { cache: "no-store" }),
+        cfgData.canIssueQr
+          ? fetch("/api/worker/qr", { cache: "no-store" })
+          : Promise.resolve(null),
+      ]);
 
     if (queueRes.ok) {
       const qData = (await queueRes.json()) as WorkerQueueSnapshotPayload;
@@ -228,7 +264,11 @@ export default function WorkerPortalPage() {
         const meRes = await fetch("/api/worker/auth/me", { cache: "no-store" });
         const meData = (await meRes.json()) as {
           authenticated?: boolean;
+          autoClockOutReason?: string;
         };
+        if (active && meData.autoClockOutReason) {
+          setAutoClockOutNotice(meData.autoClockOutReason);
+        }
         if (active && meData.authenticated) {
           await loadWorkerWorkspaceData();
         }
@@ -285,14 +325,69 @@ export default function WorkerPortalPage() {
     };
   }, []);
 
-  const handleLogin = async (identifier: string, password: string) => {
+  // Passive real-interaction heartbeat (throttled to 30s — never fired by background GET polling)
+  const sendShiftHeartbeat = useCallback(async (force = false) => {
+    const nowMs = Date.now();
+    if (!force && nowMs - lastHeartbeatSentAtRef.current < 30_000) return;
+    lastHeartbeatSentAtRef.current = nowMs;
+    try {
+      const res = await fetch("/api/worker/auth/heartbeat", { method: "POST" });
+      if (res.status === 401) {
+        const errBody = (await res.json().catch(() => ({}))) as {
+          code?: string;
+          error?: string;
+        };
+        if (errBody.code === "SHIFT_AUTO_CLOCKOUT") {
+          setAutoClockOutNotice(errBody.error || "Sesi shift berakhir otomatis.");
+        }
+        setConfig(null);
+        return;
+      }
+      if (res.ok) {
+        const data = (await res.json()) as {
+          shiftWarning?: WorkerConfigPayload["shiftWarning"];
+        };
+        if (data.shiftWarning) {
+          setConfig((prev) =>
+            prev ? { ...prev, shiftWarning: data.shiftWarning } : prev
+          );
+        }
+      }
+    } catch {
+      // Ignore transient network error
+    }
+  }, []);
+
+  useEffect(() => {
+    if (!config) return;
+    const onInteract = () => {
+      void sendShiftHeartbeat(false);
+    };
+    window.addEventListener("pointerdown", onInteract, { passive: true });
+    window.addEventListener("keydown", onInteract, { passive: true });
+    return () => {
+      window.removeEventListener("pointerdown", onInteract);
+      window.removeEventListener("keydown", onInteract);
+    };
+  }, [config, sendShiftHeartbeat]);
+
+  const handleLogin = async (
+    identifier: string,
+    password: string,
+    selectedAttractionId?: AttractionId
+  ) => {
     setIsLoggingIn(true);
     setLoginError(null);
+    setAutoClockOutNotice(null);
     try {
       const res = await fetch("/api/worker/auth/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ identifier, password }),
+        body: JSON.stringify({
+          identifier,
+          password,
+          ...(selectedAttractionId ? { selectedAttractionId } : {}),
+        }),
       });
       const data = (await res.json()) as { error?: string };
       if (!res.ok) {
@@ -300,6 +395,7 @@ export default function WorkerPortalPage() {
         return;
       }
 
+      lastHeartbeatSentAtRef.current = Date.now();
       setActiveTab("beranda");
       setBuatTiketSubView("scan");
       setPemeriksaanSubView("checklist");
@@ -310,6 +406,40 @@ export default function WorkerPortalPage() {
       setLoginError("Tidak dapat terhubung ke server API.");
     } finally {
       setIsLoggingIn(false);
+    }
+  };
+
+  const handleConfirmSwitchRide = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!config) return;
+    setIsSwitchingRide(true);
+    try {
+      const res = await fetch("/api/worker/auth/switch-ride", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          attractionId: switchRideTarget,
+          note: switchRideNote.trim(),
+        }),
+      });
+      const data = (await res.json()) as { error?: string };
+      if (!res.ok) {
+        showToast(data.error || "Gagal pindah wahana.");
+        return;
+      }
+      setShowSwitchRideModal(false);
+      setSwitchRideNote("");
+      setActiveQr(null);
+      setPosReceiptNumber("");
+      setSelectedBundling("");
+      setOcrVerifiedReceiptNumber(null);
+      setActiveTab("beranda");
+      await loadWorkerWorkspaceData();
+      showToast("Berhasil berpindah wahana shift & Super Admin telah diberi tahu.");
+    } catch {
+      showToast("Tidak dapat terhubung ke server API.");
+    } finally {
+      setIsSwitchingRide(false);
     }
   };
 
@@ -466,6 +596,7 @@ export default function WorkerPortalPage() {
           bundlingName:
             receiptMode === "bundling" ? selectedBundling : undefined,
           creationSource: resolvedCreationSource,
+          ...(qrRideId === "adventure-ropes" ? { ropesActivityScope } : {}),
           adultCount,
           childCount,
           targetOrigin: targetLanOrigin,
@@ -526,16 +657,23 @@ export default function WorkerPortalPage() {
     action: "CALL" | "MISSED" | "COMPLETE",
     entryId?: string
   ) => {
+    const isRopes = config?.staff.assignedAttractionId === "adventure-ropes";
     const res = await fetch("/api/worker/queue/advance", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action, ...(entryId ? { entryId } : {}) }),
+      body: JSON.stringify({
+        action,
+        ...(entryId ? { entryId } : {}),
+        ...(isRopes ? { subActivityId: activeRopesStationRef.current } : {}),
+      }),
     });
     if (res.ok) {
       const data = (await res.json()) as {
         advanceResult?: { message?: string };
       };
-      await loadWorkerWorkspaceData();
+      await loadWorkerWorkspaceData(
+        isRopes ? activeRopesStationRef.current : undefined
+      );
       if (data.advanceResult?.message) {
         showToast(data.advanceResult.message);
       }
@@ -685,6 +823,7 @@ export default function WorkerPortalPage() {
       <WorkerLoginScreen
         isSubmitting={isLoggingIn}
         errorMessage={loginError}
+        autoClockOutNotice={autoClockOutNotice}
         onLogin={handleLogin}
       />
     );
@@ -780,13 +919,35 @@ export default function WorkerPortalPage() {
     }
   };
 
+  const shiftWarn = config.shiftWarning;
+  const isShiftWarnUrgent = Boolean(
+    shiftWarn?.autoClockOutEnabled &&
+      shiftWarn.secondsRemaining !== null &&
+      shiftWarn.secondsRemaining <= 300
+  );
+  const shiftWarnLabel =
+    shiftWarn?.autoClockOutEnabled && shiftWarn.secondsRemaining !== null
+      ? shiftWarn.secondsRemaining <= 60
+        ? "Auto out < 1 mnt"
+        : `Auto out ${Math.ceil(shiftWarn.secondsRemaining / 60)} mnt`
+      : null;
+
   return (
-    <div className="min-h-screen flex flex-col md:flex-row bg-[#F7F9F6] text-[#183F2A]">
+    <div className="min-h-dvh flex flex-row bg-[#F7F9F6] text-[#183F2A]">
       <WorkerSidebar
         staff={config.staff}
         canIssueQr={config.canIssueQr}
         activeTab={activeTab}
+        shiftWarningLabel={shiftWarnLabel}
         onSelectTab={handleSelectTab}
+        onRequestSwitchRide={() => {
+          setSwitchRideTarget(
+            config.staff.assignedAttractionId === "sqp-express"
+              ? "adventure-ropes"
+              : "sqp-express"
+          );
+          setShowSwitchRideModal(true);
+        }}
         onRequestLogout={() => setShowLogoutConfirm(true)}
       />
 
@@ -799,6 +960,35 @@ export default function WorkerPortalPage() {
           operationalStatus={queueSnapshot.operationalStatus}
           onNavigateBack={handleTopBarBack}
         />
+
+        {isShiftWarnUrgent && shiftWarn && (
+          <div
+            role="alert"
+            className="mx-3.5 md:mx-7 mt-3 rounded-xl border border-[#F2C94C] bg-[#FEF6E0] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#7A5200]"
+          >
+            <span className="font-bold">
+              ⏱ Sesi shift akan berakhir otomatis dalam{" "}
+              {Math.max(1, Math.ceil((shiftWarn.secondsRemaining ?? 60) / 60))}{" "}
+              menit (
+              {shiftWarn.reason === "IDLE"
+                ? "idle timeout"
+                : shiftWarn.reason === "PARK_CLOSE"
+                  ? "jam tutup taman"
+                  : `batas shift ${shiftWarn.nextCutoffLabelWib ?? ""}`}
+              ).
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                void sendShiftHeartbeat(true);
+                showToast("Aktivitas sesi diperbarui — Anda tetap bertugas.");
+              }}
+              className="rounded-lg bg-[#4D8B45] px-3 py-1 text-[11.5px] font-bold text-white cursor-pointer"
+            >
+              Masih Bertugas
+            </button>
+          </div>
+        )}
 
         {toast && (
           <div
@@ -830,7 +1020,7 @@ export default function WorkerPortalPage() {
           </div>
         )}
 
-        <main className="p-5 md:p-7 max-w-6xl w-full space-y-5">
+        <main className="p-3.5 md:p-7 max-w-6xl w-full space-y-4 md:space-y-5 min-w-0">
           {activeTab === "beranda" && (
             <WorkerBerandaView
               config={config}
@@ -869,6 +1059,7 @@ export default function WorkerPortalPage() {
                   receiptMode={receiptMode}
                   posReceiptNumber={posReceiptNumber}
                   selectedBundling={selectedBundling}
+                  ropesActivityScope={ropesActivityScope}
                   adultCount={adultCount}
                   childCount={childCount}
                   isSubmitting={isSubmittingQr}
@@ -882,6 +1073,7 @@ export default function WorkerPortalPage() {
                   onChangePosReceiptNumber={setPosReceiptNumber}
                   onGenerateSampleReceipt={handleGenerateSampleReceipt}
                   onChangeBundling={handleBundlingChange}
+                  onChangeRopesActivityScope={setRopesActivityScope}
                   onChangeAdultCount={setAdultCount}
                   onChangeChildCount={setChildCount}
                   onOpenDaftarQr={() => {
@@ -954,6 +1146,12 @@ export default function WorkerPortalPage() {
             <WorkerMonitoringView
               config={config}
               snapshot={queueSnapshot}
+              activeRopesStation={activeRopesStation}
+              onSelectRopesStation={(st) => {
+                setActiveRopesStation(st);
+                activeRopesStationRef.current = st;
+                void loadWorkerWorkspaceData(st);
+              }}
               onChangeStatus={handleChangeQueueStatus}
               onQueueAction={handleQueueAction}
               onSimulateGenerateTickets={handleSimulateGenerateTickets}
@@ -1049,6 +1247,86 @@ export default function WorkerPortalPage() {
             </button>
           </div>
         )}
+      </ModalDialog>
+
+      {/* Switch Ride Modal (Mid-Shift Ride Change) */}
+      <ModalDialog
+        open={showSwitchRideModal}
+        onClose={() => setShowSwitchRideModal(false)}
+        ariaLabelledBy="worker-switch-ride-title"
+        className="w-full max-w-[400px] rounded-3xl bg-white p-6 shadow-2xl border border-[#DFE8DD]"
+      >
+        <form onSubmit={(e) => void handleConfirmSwitchRide(e)} className="space-y-4">
+          <div>
+            <span className="inline-block rounded-full bg-[#EDF6E8] px-3 py-0.5 text-[11px] font-extrabold text-[#4D8B45]">
+              PERGANTIAN WAHANA SHIFT
+            </span>
+            <h1 id="worker-switch-ride-title" className="mt-2 text-xl font-extrabold text-[#183F2A]">
+              Pindah Wahana Tugas
+            </h1>
+            <p className="mt-1 text-xs text-[#617368]">
+              Super Admin akan menerima notifikasi otomatis saat Anda berpindah wahana.
+            </p>
+          </div>
+          <div className="space-y-2">
+            {(
+              [
+                { id: "sqp-express", label: "SQP Express (Mini Train)" },
+                { id: "adventure-ropes", label: "Adventure Ropes (KR · RC · RG)" },
+              ] as const
+            )
+              .filter((r) => isAttractionVisible(r.id))
+              .map((ride) => (
+                <label
+                  key={ride.id}
+                  className={`flex items-center gap-2.5 rounded-xl border px-3.5 py-2.5 text-sm font-semibold cursor-pointer ${
+                    switchRideTarget === ride.id
+                      ? "border-[#4D8B45] bg-[#EDF6E8] text-[#183F2A]"
+                      : "border-[#DFE8DD] bg-[#F7F9F6] text-[#263A2F]"
+                  }`}
+                >
+                  <input
+                    type="radio"
+                    name="switchRideTarget"
+                    value={ride.id}
+                    checked={switchRideTarget === ride.id}
+                    onChange={() => setSwitchRideTarget(ride.id)}
+                    className="accent-[#4D8B45]"
+                  />
+                  <span>{ride.label}</span>
+                </label>
+              ))}
+          </div>
+          <div>
+            <label htmlFor="worker-switch-note" className="block text-xs font-bold text-[#183F2A]">
+              Alasan / catatan (opsional)
+            </label>
+            <input
+              id="worker-switch-note"
+              type="text"
+              value={switchRideNote}
+              onChange={(e) => setSwitchRideNote(e.target.value)}
+              placeholder="Contoh: Menggantikan shift siang"
+              className="mt-1 w-full rounded-xl border border-[#DCE4D8] px-3.5 py-2 text-sm"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2.5 pt-1">
+            <button
+              type="button"
+              onClick={() => setShowSwitchRideModal(false)}
+              className="min-h-[44px] rounded-xl border border-[#DCE4D8] bg-white text-sm font-bold text-[#617368] cursor-pointer"
+            >
+              Batal
+            </button>
+            <button
+              type="submit"
+              disabled={isSwitchingRide}
+              className="min-h-[44px] rounded-xl bg-[#4D8B45] hover:bg-[#3d7236] text-sm font-bold text-white cursor-pointer disabled:opacity-50"
+            >
+              {isSwitchingRide ? "Memindahkan..." : "Pindah Wahana"}
+            </button>
+          </div>
+        </form>
       </ModalDialog>
 
       {/* Keluar Akun Modal with Required Sign-Out Reason Alert to Super Admin */}

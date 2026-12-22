@@ -380,7 +380,7 @@ export default function AdminLayout({
                 <div className="flex items-center gap-2">
                   <span className="inline-flex h-2.5 w-2.5 rounded-full bg-amber-500 animate-pulse" />
                   <p className="text-sm font-extrabold text-amber-950">
-                    Notifikasi Sign Out Petugas ({signOutAlerts.length} belum dibaca)
+                    Notifikasi Shift & Aktivitas Petugas ({signOutAlerts.length} belum dibaca)
                   </p>
                 </div>
                 <button
@@ -399,8 +399,27 @@ export default function AdminLayout({
                     className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-200 bg-white px-3.5 py-2.5 text-xs"
                   >
                     <div className="min-w-0 flex-1">
-                      <p className="font-bold text-[#111B31]">
-                        {alertItem.staffName}{" "}
+                      <p className="font-bold text-[#111B31] flex items-center gap-1.5 flex-wrap">
+                        <span
+                          className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-extrabold ${
+                            alertItem.category === "STAFF_LOGIN"
+                              ? "bg-[#DCFCE7] text-[#166534]"
+                              : alertItem.category === "STAFF_RIDE_SWITCH"
+                                ? "bg-[#DBEAFE] text-[#1E40AF]"
+                                : alertItem.category === "STAFF_AUTO_CLOCKOUT"
+                                  ? "bg-[#FEE2E2] text-[#991B1B]"
+                                  : "bg-[#FEF3C7] text-[#92400E]"
+                          }`}
+                        >
+                          {alertItem.category === "STAFF_LOGIN"
+                            ? "SHIFT IN"
+                            : alertItem.category === "STAFF_RIDE_SWITCH"
+                              ? "PINDAH WAHANA"
+                              : alertItem.category === "STAFF_AUTO_CLOCKOUT"
+                                ? "AUTO SHIFT-OUT"
+                                : "SHIFT OUT"}
+                        </span>
+                        <span>{alertItem.staffName}</span>{" "}
                         <span className="font-semibold text-[#5B6B82]">
                           ({alertItem.attractionName})
                         </span>

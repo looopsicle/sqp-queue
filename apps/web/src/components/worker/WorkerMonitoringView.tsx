@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import {
+  AdventureRopesSubId,
   RideOperationalStatus,
   WorkerConfigPayload,
   WorkerQueueSnapshotPayload,
@@ -14,6 +15,8 @@ import { WorkerConfirmModal } from "./WorkerConfirmModal";
 interface WorkerMonitoringViewProps {
   config: WorkerConfigPayload;
   snapshot: WorkerQueueSnapshotPayload;
+  activeRopesStation: AdventureRopesSubId;
+  onSelectRopesStation: (station: AdventureRopesSubId) => void;
   onChangeStatus: (nextStatus: RideOperationalStatus) => Promise<void>;
   onQueueAction: (
     action: "CALL" | "MISSED" | "COMPLETE",
@@ -36,6 +39,8 @@ interface WorkerMonitoringViewProps {
 export function WorkerMonitoringView({
   config,
   snapshot,
+  activeRopesStation,
+  onSelectRopesStation,
   onChangeStatus,
   onQueueAction,
   onSimulateGenerateTickets,
@@ -196,6 +201,64 @@ export function WorkerMonitoringView({
             </button>
           </div>
         )}
+
+      {/* Adventure Ropes 3-Station Independent Queue Switcher */}
+      {config.staff.assignedAttractionId === "adventure-ropes" && (
+        <div
+          role="tablist"
+          aria-label="Pilih stasiun antrean Adventure Ropes"
+          className="grid grid-cols-3 gap-2 bg-white border border-[#DFE8DD] rounded-[14px] p-2"
+        >
+          {(
+            [
+              { id: "kiddy-rope", label: "Kiddy Rope", prefix: "KR" },
+              { id: "rope-course", label: "Rope Course", prefix: "RC" },
+              { id: "roll-glider", label: "Roll Glider", prefix: "RG" },
+            ] as const
+          ).map((st) => {
+            const stInfo = snapshot.ropesStations?.[st.id];
+            const active = activeRopesStation === st.id;
+            return (
+              <button
+                key={st.id}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => onSelectRopesStation(st.id)}
+                className={`rounded-xl px-2.5 py-2.5 text-left transition-colors cursor-pointer ${
+                  active
+                    ? "bg-[#4D8B45] text-white shadow-xs"
+                    : "bg-[#F7F9F6] text-[#183F2A] hover:bg-[#EDF6E8]"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-1 flex-wrap">
+                  <span className="font-extrabold text-[12px] sm:text-[13px] truncate">
+                    {st.label}
+                  </span>
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-extrabold ${
+                      active
+                        ? "bg-white/20 text-white"
+                        : "bg-[#E8EFD9] text-[#38624B]"
+                    }`}
+                  >
+                    {st.prefix}
+                  </span>
+                </div>
+                <p
+                  className={`mt-1 text-[10.5px] font-semibold ${
+                    active ? "text-[#E8EFD9]" : "text-[#617368]"
+                  }`}
+                >
+                  {stInfo
+                    ? `${stInfo.waitingBatchCount} tunggu · ${stInfo.calledCount} panggil`
+                    : "—"}
+                </p>
+              </button>
+            );
+          })}
+        </div>
+      )}
 
       {/* 3 Summary Cards (Figma 193:4009..4017) */}
       <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">

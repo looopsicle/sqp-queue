@@ -5,10 +5,17 @@ import Image from "next/image";
 import Link from "next/link";
 import { isAttractionVisible } from "../../lib/featureFlags";
 
+import { AttractionId } from "../../data/visitorData";
+
 interface WorkerLoginScreenProps {
   isSubmitting: boolean;
   errorMessage: string | null;
-  onLogin: (identifier: string, password: string) => void;
+  autoClockOutNotice?: string | null;
+  onLogin: (
+    identifier: string,
+    password: string,
+    selectedAttractionId?: AttractionId
+  ) => void;
 }
 
 const DEMO_STAFF_ACCOUNTS = [
@@ -39,15 +46,17 @@ const DEMO_STAFF_ACCOUNTS = [
 export function WorkerLoginScreen({
   isSubmitting,
   errorMessage,
+  autoClockOutNotice,
   onLogin,
 }: WorkerLoginScreenProps) {
   const [identifier, setIdentifier] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
+  const [selectedRide, setSelectedRide] = useState<AttractionId>("sqp-express");
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    onLogin(identifier, password);
+    onLogin(identifier, password, selectedRide);
   };
 
   return (
@@ -161,6 +170,42 @@ export function WorkerLoginScreen({
                 </div>
               </div>
 
+              <div className="mt-[22px]">
+                <span className="block font-semibold text-[15px] leading-[21px] text-[#617368] text-left">
+                  Pilih Wahana Shift *
+                </span>
+                <div className="mt-1.5 grid grid-cols-2 gap-2">
+                  {[
+                    { id: "sqp-express" as const, label: "SQP Express" },
+                    { id: "adventure-ropes" as const, label: "Adventure Ropes" },
+                  ]
+                    .filter((r) => isAttractionVisible(r.id))
+                    .map((ride) => (
+                      <button
+                        key={ride.id}
+                        type="button"
+                        onClick={() => setSelectedRide(ride.id)}
+                        className={`min-h-[42px] rounded-[9px] border px-2.5 text-[13px] font-bold transition-colors cursor-pointer ${
+                          selectedRide === ride.id
+                            ? "border-[#4D8B45] bg-[#EDF6E8] text-[#183F2A]"
+                            : "border-[#DFE8DD] bg-[#F7F9F6] text-[#617368] hover:bg-[#EDF6E8]/60"
+                        }`}
+                      >
+                        {ride.label}
+                      </button>
+                    ))}
+                </div>
+              </div>
+
+              {autoClockOutNotice && !errorMessage && (
+                <div
+                  role="status"
+                  className="mt-4 bg-[#FEF6E0] border border-[#F2C94C] text-[#9C6500] rounded-[9px] px-3.5 py-2.5 text-[12.5px] font-semibold text-left"
+                >
+                  {autoClockOutNotice}
+                </div>
+              )}
+
               {errorMessage && (
                 <div
                   role="alert"
@@ -198,6 +243,7 @@ export function WorkerLoginScreen({
                 onClick={() => {
                   setIdentifier(acct.username);
                   setPassword("sqpstaff123");
+                  setSelectedRide(acct.attractionId as AttractionId);
                 }}
                 className="w-full text-left p-2.5 rounded-xl border border-[#DFE8DD] bg-[#F7F9F6] hover:bg-[#EDF6E8] transition-colors cursor-pointer flex items-center justify-between gap-2"
               >

@@ -1,6 +1,36 @@
 export type AttractionId = "sqp-express" | "wall-climbing" | "adventure-ropes";
 
+export type AdventureRopesSubId = "kiddy-rope" | "rope-course" | "roll-glider";
+
+export type AdventureRopesStationQueueId =
+  | "adventure-ropes:kiddy-rope"
+  | "adventure-ropes:rope-course"
+  | "adventure-ropes:roll-glider";
+
+export type QueueStationId = AttractionId | AdventureRopesStationQueueId;
+
+export type RopesTicketScope = "all-three" | "roll-glider-only";
+
 export type TicketQueueStatus = "not_joined" | "in_queue" | "used";
+
+export interface SubCourseQueueState {
+  subActivityId: AdventureRopesSubId;
+  stationQueueId: AdventureRopesStationQueueId;
+  eligible: boolean;
+  ineligibleReason?: string | undefined;
+  defaultPartySize: number;
+  maxPartySize: number;
+  partySize: number;
+  completed: boolean;
+  queueStatus: TicketQueueStatus;
+  queuePosition: string;
+  queueNodes: string[];
+  queueCallStatus?: "QUEUED" | "CALLED" | "COMPLETED" | "MISSED" | undefined;
+  calledAt?: string | undefined;
+  calledTicketNumber?: string | undefined;
+  peopleAheadCount?: number | undefined;
+  estimatedWaitMinutes?: number | undefined;
+}
 
 export interface VisitorTicket {
   id: string;
@@ -35,6 +65,11 @@ export interface VisitorTicket {
   queueCallStatus?: "QUEUED" | "CALLED" | "COMPLETED" | "MISSED" | undefined;
   calledAt?: string | undefined;
   calledTicketNumber?: string | undefined;
+  adultCount?: number | undefined;
+  childCount?: number | undefined;
+  totalParticipants?: number | undefined;
+  ropesScope?: RopesTicketScope | undefined;
+  subQueues?: Record<AdventureRopesSubId, SubCourseQueueState> | undefined;
 }
 
 export interface DbAccountPublic {
@@ -79,7 +114,7 @@ export interface WorkerQrTicketRecord {
   posReceiptNumber: string;
   attractionId: WorkerQrAttractionId;
   attractionName: string;
-  activityName: "SQP Express" | "Roll Glider";
+  activityName: "SQP Express" | "Roll Glider" | "Adventure Ropes" | "Roll Glider Only";
   bundlingName?: string | undefined;
   creationSource?: QrCreationSource | undefined;
   adultCount: number;
@@ -150,6 +185,22 @@ export interface WorkerConfigPayload {
   peakBatchDurationMin?: number | undefined;
   offPeakBatchCapacity?: number | undefined;
   offPeakBatchDurationMin?: number | undefined;
+  availableAttractions?:
+    | Array<{
+        id: AttractionId;
+        displayName: string;
+        badgeLabel: string;
+        canIssueQr: boolean;
+      }>
+    | undefined;
+  shiftWarning?:
+    | {
+        autoClockOutEnabled: boolean;
+        secondsRemaining: number | null;
+        reason: "IDLE" | "SHIFT_CUTOFF" | "PARK_CLOSE" | null;
+        nextCutoffLabelWib?: string | undefined;
+      }
+    | undefined;
 }
 
 export interface WorkerQueueEntryRecord {
@@ -176,6 +227,9 @@ export interface WorkerActivityRecord {
     | "BATCH_EVENT"
     | "INCIDENT"
     | "STAFF_SIGNOUT"
+    | "STAFF_LOGIN"
+    | "STAFF_RIDE_SWITCH"
+    | "STAFF_AUTO_CLOCKOUT"
     | "PASSWORD_CHANGED";
   referenceCode: string;
   summary: string;

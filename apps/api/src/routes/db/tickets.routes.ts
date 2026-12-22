@@ -104,10 +104,12 @@ router.patch("/", async (req: VisitorAuthenticatedRequest, res: Response) => {
       action?:
         | "join_queue"
         | "toggle_queue"
+        | "leave_queue"
         | "use_ticket"
         | "complete_sub_activity"
         | "finish_ropes_early";
       subActivityId?: "kiddy-rope" | "rope-course" | "roll-glider";
+      partySize?: number;
     };
 
     if (!body.ticketId || !body.action) {
@@ -121,6 +123,7 @@ router.patch("/", async (req: VisitorAuthenticatedRequest, res: Response) => {
       ticketId: body.ticketId,
       action: body.action,
       subActivityId: body.subActivityId,
+      partySize: body.partySize,
     });
     if (!result.ok) {
       return res

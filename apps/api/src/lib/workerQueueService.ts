@@ -1,11 +1,26 @@
 import { prisma } from "./prisma.js";
 import {
+  AdventureRopesStationQueueId,
+  AdventureRopesSubId,
   AttractionId,
+  QueueStationId,
   RideOperationalStatus,
   WorkerQueueEntryRecord,
 } from "../data/dbTypes.js";
-import { RIDE_METADATA } from "./workerRules.js";
+import {
+  RIDE_METADATA,
+  ROPES_STATION_QUERY_IDS,
+  ROPES_SUB_ACTIVITIES,
+  STATION_QUEUE_META,
+  computeEligibleRopesCourses,
+  formatShortUsedDateWib,
+  formatTimeColonWib,
+  getStationQueryFilterIds,
+  parseStationQueueId,
+  toRopesStationQueueId,
+} from "./workerRules.js";
 import { resolveEffectiveRideVisitMode } from "./superAdminCatalog.js";
+import { sendTurnCalledWebPushToAccounts } from "./webPushService.js";
 
 function mapQueueEntry(row: {
   id: string;
@@ -28,7 +43,7 @@ function mapQueueEntry(row: {
 
   return {
     id: row.id,
-    attractionId: row.attractionId as AttractionId,
+    attractionId: parseStationQueueId(row.attractionId).parentAttractionId,
     batchCode: row.batchCode,
     ticketNumber: row.ticketNumber,
     participantName: row.participantName,
@@ -40,20 +55,280 @@ function mapQueueEntry(row: {
   };
 }
 
-export async function getRideQueueSnapshot(attractionId: AttractionId): Promise<{
+function parseJsonArraySafe(raw: string | null | undefined): string[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((x): x is string => typeof x === "string")
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+export function parseQueueTicketSeq(ticketNumber: string): number {
+  const match = ticketNumber.match(/(\d+)$/);
+  return match?.[1] ? parseInt(match[1], 10) : Number.MAX_SAFE_INTEGER;
+}
+
+/**
+ * Deterministic FIFO comparator for active queue entries (index 0 = front/calling, last = back/newest).
+ */
+export function compareActiveQueueEntries(
+  a: {
+    id: string;
+    status: string;
+    ticketNumber: string;
+    createdAt: Date;
+    calledAt: Date | null;
+  },
+  b: {
+    id: string;
+    status: string;
+    ticketNumber: string;
+    createdAt: Date;
+    calledAt: Date | null;
+  }
+): number {
+  const aCalled = a.status === "CALLED" ? 0 : 1;
+  const bCalled = b.status === "CALLED" ? 0 : 1;
+  if (aCalled !== bCalled) return aCalled - bCalled;
+  if (aCalled === 0) {
+    const aTime = (a.calledAt ?? a.createdAt).getTime();
+    const bTime = (b.calledAt ?? b.createdAt).getTime();
+    if (aTime !== bTime) return aTime - bTime;
+  }
+  const createdDiff = a.createdAt.getTime() - b.createdAt.getTime();
+  if (createdDiff !== 0) return createdDiff;
+  const seqDiff =
+    parseQueueTicketSeq(a.ticketNumber) - parseQueueTicketSeq(b.ticketNumber);
+  if (seqDiff !== 0) return seqDiff;
+  return a.id.localeCompare(b.id);
+}
+
+export interface RopesStationSummary {
+  stationId: AdventureRopesStationQueueId;
+  label: string;
+  prefix: string;
+  activeBatchCode: string;
+  nextBatchCode: string;
+  waitingBatchCount: number;
+  calledCount: number;
+}
+
+async function markVisitorTicketsCompletedFromQueueEntries(
+  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+  entries: ReadonlyArray<{
+    id: string;
+    attractionId: string;
+    visitorTicketId: string | null;
+  }>,
+  now: Date
+): Promise<void> {
+  const ticketIds = Array.from(
+    new Set(
+      entries
+        .map((e) => e.visitorTicketId)
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+  if (ticketIds.length === 0) return;
+
+  const tickets = await tx.visitorTicket.findMany({
+    where: { id: { in: ticketIds } },
+  });
+  const qrIds = tickets
+    .map((t) => t.workerQrTicketId)
+    .filter((id): id is string => Boolean(id));
+  const qrRows =
+    qrIds.length > 0
+      ? await tx.workerQrTicket.findMany({
+          where: { id: { in: qrIds } },
+          select: {
+            id: true,
+            adultCount: true,
+            childCount: true,
+            activityName: true,
+          },
+        })
+      : [];
+  const qrById = new Map(qrRows.map((q) => [q.id, q]));
+  const ticketById = new Map(tickets.map((t) => [t.id, t]));
+
+  for (const entry of entries) {
+    if (!entry.visitorTicketId) continue;
+    const ticket = ticketById.get(entry.visitorTicketId);
+    if (!ticket || ticket.queueStatus === "used") continue;
+
+    if (ticket.attractionId !== "adventure-ropes") {
+      await tx.visitorTicket.updateMany({
+        where: { id: ticket.id, queueStatus: { not: "used" } },
+        data: {
+          queueStatus: "used",
+          usedDateText: formatShortUsedDateWib(now),
+          usedAt: now,
+          estimatedBoardingTime: formatTimeColonWib(now),
+        },
+      });
+      ticket.queueStatus = "used";
+      continue;
+    }
+
+    const subId =
+      parseStationQueueId(entry.attractionId).subActivityId ?? "roll-glider";
+    const currentCompleted = parseJsonArraySafe(
+      ticket.completedSubActivitiesJson
+    );
+    const nextCompleted = currentCompleted.includes(subId)
+      ? currentCompleted
+      : [...currentCompleted, subId];
+    ticket.completedSubActivitiesJson = JSON.stringify(nextCompleted);
+
+    const qr = ticket.workerQrTicketId
+      ? qrById.get(ticket.workerQrTicketId)
+      : undefined;
+    const adultCount = qr ? qr.adultCount : 1;
+    const childCount = qr ? qr.childCount : 0;
+    const eligible = computeEligibleRopesCourses({
+      adultCount,
+      childCount,
+      activityName: qr?.activityName,
+    });
+    const allEligibleDone = eligible.every((id) => nextCompleted.includes(id));
+
+    if (allEligibleDone) {
+      await tx.visitorTicket.update({
+        where: { id: ticket.id },
+        data: {
+          completedSubActivitiesJson: JSON.stringify(nextCompleted),
+          queueStatus: "used",
+          usedDateText: formatShortUsedDateWib(now),
+          usedAt: now,
+          estimatedBoardingTime: formatTimeColonWib(now),
+        },
+      });
+      await tx.workerQueueEntry.updateMany({
+        where: {
+          visitorTicketId: ticket.id,
+          status: { in: ["QUEUED", "CALLED"] },
+        },
+        data: { status: "COMPLETED", completedAt: now },
+      });
+      ticket.queueStatus = "used";
+    } else {
+      const remainingActiveCount = await tx.workerQueueEntry.count({
+        where: {
+          visitorTicketId: ticket.id,
+          status: { in: ["QUEUED", "CALLED"] },
+        },
+      });
+      await tx.visitorTicket.update({
+        where: { id: ticket.id },
+        data: {
+          completedSubActivitiesJson: JSON.stringify(nextCompleted),
+          queueStatus: remainingActiveCount > 0 ? "in_queue" : "not_joined",
+        },
+      });
+    }
+  }
+}
+
+async function notifyCalledEntriesPush(
+  calledEntries: ReadonlyArray<{
+    id: string;
+    ticketNumber: string;
+    attractionId: string;
+    visitorTicketId: string | null;
+  }>
+): Promise<void> {
+  const ticketIds = Array.from(
+    new Set(
+      calledEntries
+        .map((e) => e.visitorTicketId)
+        .filter((id): id is string => Boolean(id))
+    )
+  );
+  if (ticketIds.length === 0) return;
+
+  try {
+    const tickets = await prisma.visitorTicket.findMany({
+      where: { id: { in: ticketIds } },
+      select: { id: true, accountId: true, attractionName: true },
+    });
+    const byId = new Map(tickets.map((t) => [t.id, t]));
+    const notifs: Array<{
+      accountId: string;
+      title: string;
+      body: string;
+      tag: string;
+      url: string;
+    }> = [];
+
+    for (const entry of calledEntries) {
+      if (!entry.visitorTicketId) continue;
+      const tkt = byId.get(entry.visitorTicketId);
+      if (!tkt) continue;
+      const stationMeta = parseStationQueueId(entry.attractionId);
+      const label =
+        stationMeta.parentAttractionId === "adventure-ropes"
+          ? stationMeta.displayName
+          : tkt.attractionName;
+      notifs.push({
+        accountId: tkt.accountId,
+        title: `Giliran Anda Dipanggil — ${label}`,
+        body: `Tiket ${entry.ticketNumber} dipanggil. Silakan menuju pintu masuk wahana sekarang.`,
+        tag: `sqp-call-${entry.id}`,
+        url: `/?view=ticket-queue&ticket=${encodeURIComponent(tkt.id)}`,
+      });
+    }
+
+    if (notifs.length > 0) {
+      void sendTurnCalledWebPushToAccounts(notifs);
+    }
+  } catch {
+    // Non-fatal push lookup failure
+  }
+}
+
+export async function getRideQueueSnapshot(
+  attractionId: AttractionId,
+  subActivityId?: AdventureRopesSubId | undefined
+): Promise<{
   operationalStatus: RideOperationalStatus;
   activeBatchCode: string;
   nextBatchCode: string;
   waitingBatchCount: number;
   calledCount: number;
   entries: WorkerQueueEntryRecord[];
+  stationId?: QueueStationId | undefined;
+  ropesStations?: Record<AdventureRopesSubId, RopesStationSummary> | undefined;
 }> {
-  const [config, rows] = await Promise.all([
+  const isRopes = attractionId === "adventure-ropes";
+  const activeSub: AdventureRopesSubId = isRopes
+    ? (subActivityId ?? "roll-glider")
+    : "roll-glider";
+  const activeStationId: QueueStationId = isRopes
+    ? toRopesStationQueueId(activeSub)
+    : attractionId;
+
+  const [config, stationConfigs, rows] = await Promise.all([
     prisma.rideOperationalConfig.findUnique({ where: { id: attractionId } }),
+    isRopes
+      ? prisma.rideOperationalConfig.findMany({
+          where: {
+            id: { in: ROPES_SUB_ACTIVITIES.map((s) => toRopesStationQueueId(s)) },
+          },
+        })
+      : Promise.resolve([]),
     prisma.workerQueueEntry.findMany({
-      where: { attractionId },
+      where: {
+        attractionId: isRopes
+          ? { in: [...ROPES_STATION_QUERY_IDS] }
+          : attractionId,
+        status: { in: ["CALLED", "QUEUED"] },
+      },
       orderBy: [{ createdAt: "asc" }],
-      take: 40,
     }),
   ]);
 
@@ -63,27 +338,76 @@ export async function getRideQueueSnapshot(attractionId: AttractionId): Promise<
       ? config.operationalStatus
       : "BUKA";
 
-  const activeRows = rows.filter(
-    (r) => r.status === "CALLED" || r.status === "QUEUED"
-  );
-  const calledRow = activeRows.find((r) => r.status === "CALLED");
-  const nextQueuedRow = activeRows.find((r) => r.status === "QUEUED");
-  const waitingCount = activeRows.filter((r) => r.status === "QUEUED").length;
+  if (!isRopes) {
+    const activeRows = rows.slice().sort(compareActiveQueueEntries);
+    const calledRow = activeRows.find((r) => r.status === "CALLED");
+    const nextQueuedRow = activeRows.find((r) => r.status === "QUEUED");
+    const waitingCount = activeRows.filter((r) => r.status === "QUEUED").length;
+    const prefix = RIDE_METADATA[attractionId].batchPrefix;
+    const activeBatchCode =
+      calledRow?.ticketNumber || config?.activeBatchCode || `${prefix}-012`;
+    const nextBatchCode = nextQueuedRow?.ticketNumber || "-";
 
-  const prefix = RIDE_METADATA[attractionId].batchPrefix;
-  const activeBatchCode =
-    calledRow?.ticketNumber ||
-    config?.activeBatchCode ||
-    `${prefix}-012`;
-  const nextBatchCode = nextQueuedRow?.ticketNumber || "-";
+    return {
+      operationalStatus: opStatus,
+      activeBatchCode,
+      nextBatchCode,
+      waitingBatchCount: waitingCount,
+      calledCount: activeRows.filter((r) => r.status === "CALLED").length,
+      entries: activeRows.map(mapQueueEntry),
+      stationId: activeStationId,
+    };
+  }
+
+  const stationCfgById = new Map(stationConfigs.map((c) => [c.id, c]));
+  const rowsBySub: Record<AdventureRopesSubId, typeof rows> = {
+    "kiddy-rope": [],
+    "rope-course": [],
+    "roll-glider": [],
+  };
+
+  for (const row of rows) {
+    const sub = parseStationQueueId(row.attractionId).subActivityId ?? "roll-glider";
+    rowsBySub[sub].push(row);
+  }
+
+  const buildSummary = (sub: AdventureRopesSubId): RopesStationSummary => {
+    const stId = toRopesStationQueueId(sub);
+    const stMeta = STATION_QUEUE_META[stId];
+    const sorted = rowsBySub[sub].slice().sort(compareActiveQueueEntries);
+    const calledRow = sorted.find((r) => r.status === "CALLED");
+    const nextQueuedRow = sorted.find((r) => r.status === "QUEUED");
+    const stCfg = stationCfgById.get(stId);
+    return {
+      stationId: stId,
+      label: stMeta.shortLabel,
+      prefix: stMeta.batchPrefix,
+      activeBatchCode:
+        calledRow?.ticketNumber || stCfg?.activeBatchCode || `${stMeta.batchPrefix}-012`,
+      nextBatchCode: nextQueuedRow?.ticketNumber || "-",
+      waitingBatchCount: sorted.filter((r) => r.status === "QUEUED").length,
+      calledCount: sorted.filter((r) => r.status === "CALLED").length,
+    };
+  };
+
+  const ropesStations: Record<AdventureRopesSubId, RopesStationSummary> = {
+    "kiddy-rope": buildSummary("kiddy-rope"),
+    "rope-course": buildSummary("rope-course"),
+    "roll-glider": buildSummary("roll-glider"),
+  };
+
+  const activeSummary = ropesStations[activeSub];
+  const activeRows = rowsBySub[activeSub].slice().sort(compareActiveQueueEntries);
 
   return {
     operationalStatus: opStatus,
-    activeBatchCode,
-    nextBatchCode,
-    waitingBatchCount: waitingCount,
-    calledCount: activeRows.filter((r) => r.status === "CALLED").length,
+    activeBatchCode: activeSummary.activeBatchCode,
+    nextBatchCode: activeSummary.nextBatchCode,
+    waitingBatchCount: activeSummary.waitingBatchCount,
+    calledCount: activeSummary.calledCount,
     entries: activeRows.map(mapQueueEntry),
+    stationId: activeStationId,
+    ropesStations,
   };
 }
 
@@ -134,11 +458,11 @@ export async function setRideOperationalStatus(input: {
 
 /**
  * Advances the active CALLED turn to COMPLETED (or MISSED when outcome="MISSED")
- * and promotes the next QUEUED entry to CALLED. When the queue is empty, can add
- * nothing and leave empty cleanly unless simulateSeedIfEmpty=true.
+ * and promotes the next QUEUED entry to CALLED.
  */
 export async function advanceRideQueueTurn(input: {
   attractionId: AttractionId;
+  subActivityId?: AdventureRopesSubId | undefined;
   outcome?: "COMPLETED" | "MISSED";
   staffAccountId?: string;
 }): Promise<{
@@ -148,19 +472,31 @@ export async function advanceRideQueueTurn(input: {
 }> {
   const outcome = input.outcome === "MISSED" ? "MISSED" : "COMPLETED";
   const now = new Date();
+  const filterIds = getStationQueryFilterIds(
+    input.attractionId,
+    input.subActivityId
+  );
+  const cfgId =
+    input.attractionId === "adventure-ropes"
+      ? toRopesStationQueueId(input.subActivityId ?? "roll-glider")
+      : input.attractionId;
 
-  const called = await prisma.workerQueueEntry.findFirst({
-    where: { attractionId: input.attractionId, status: "CALLED" },
-    orderBy: { createdAt: "asc" },
-  });
-  const nextQueued = await prisma.workerQueueEntry.findFirst({
-    where: { attractionId: input.attractionId, status: "QUEUED" },
-    orderBy: { createdAt: "asc" },
-  });
+  const [calledRows, queuedRows] = await Promise.all([
+    prisma.workerQueueEntry.findMany({
+      where: { attractionId: { in: filterIds }, status: "CALLED" },
+      orderBy: { createdAt: "asc" },
+    }),
+    prisma.workerQueueEntry.findMany({
+      where: { attractionId: { in: filterIds }, status: "QUEUED" },
+      orderBy: { createdAt: "asc" },
+    }),
+  ]);
+  const called = calledRows.slice().sort(compareActiveQueueEntries)[0];
+  const nextQueued = queuedRows.slice().sort(compareActiveQueueEntries)[0];
 
   if (!called && !nextQueued) {
     const cfg = await prisma.rideOperationalConfig.findUnique({
-      where: { id: input.attractionId },
+      where: { id: cfgId },
     });
     return {
       advanced: false,
@@ -178,17 +514,27 @@ export async function advanceRideQueueTurn(input: {
         data: { status: outcome, completedAt: now },
       });
 
-      if (outcome === "MISSED" && called.visitorTicketId) {
-        await tx.visitorTicket.updateMany({
+      if (outcome === "COMPLETED") {
+        await markVisitorTicketsCompletedFromQueueEntries(tx, [called], now);
+      } else if (outcome === "MISSED" && called.visitorTicketId) {
+        const remainingActive = await tx.workerQueueEntry.count({
           where: {
-            id: called.visitorTicketId,
-            queueStatus: { not: "used" },
-          },
-          data: {
-            queueStatus: "not_joined",
-            joinedQueueAt: "",
+            visitorTicketId: called.visitorTicketId,
+            status: { in: ["QUEUED", "CALLED"] },
           },
         });
+        if (remainingActive === 0) {
+          await tx.visitorTicket.updateMany({
+            where: {
+              id: called.visitorTicketId,
+              queueStatus: { not: "used" },
+            },
+            data: {
+              queueStatus: "not_joined",
+              joinedQueueAt: "",
+            },
+          });
+        }
       }
 
       await tx.workerActivityLog.create({
@@ -212,15 +558,26 @@ export async function advanceRideQueueTurn(input: {
         data: { status: "CALLED", calledAt: now },
       });
       newActiveCode = nextQueued.ticketNumber;
-      await tx.rideOperationalConfig.update({
-        where: { id: input.attractionId },
-        data: { activeBatchCode: nextQueued.ticketNumber },
+      const meta = parseStationQueueId(cfgId);
+      await tx.rideOperationalConfig.upsert({
+        where: { id: cfgId },
+        update: { activeBatchCode: nextQueued.ticketNumber },
+        create: {
+          id: cfgId,
+          displayName: meta.displayName,
+          operationalStatus: "BUKA",
+          activeBatchCode: nextQueued.ticketNumber,
+          nextBatchSeq: 14,
+        },
       });
     } else if (called) {
-      // Replenish one queued turn in demo queue flow only if visitor queue hasn't supplied new ones
       newActiveCode = called.ticketNumber;
     }
   });
+
+  if (nextQueued) {
+    void notifyCalledEntriesPush([nextQueued]);
+  }
 
   return {
     advanced: true,
@@ -235,12 +592,13 @@ export type QueueActionType = "CALL" | "MISSED" | "COMPLETE";
 
 /**
  * Executes an explicit queue action:
- * - CALL: batch-calls QUEUED entries up to the ride's active visit-mode capacity
- * - MISSED: marks CALLED entry/entries MISSED and resets linked VisitorTickets to not_joined
- * - COMPLETE: marks CALLED entry/entries COMPLETED
+ * - CALL: batch-calls QUEUED entries up to the ride's active visit-mode capacity + sends Web Push
+ * - MISSED: marks CALLED entry/entries MISSED and resets linked VisitorTickets if no other sub-queue is active
+ * - COMPLETE: marks CALLED entry/entries COMPLETED and automatically marks linked VisitorTicket/sub-course Redeemed
  */
 export async function performRideQueueAction(input: {
-  attractionId: string;
+  attractionId: AttractionId;
+  subActivityId?: AdventureRopesSubId | undefined;
   action: QueueActionType;
   entryId?: string | undefined;
   staffAccountId?: string | undefined;
@@ -250,8 +608,18 @@ export async function performRideQueueAction(input: {
   activeBatchCode: string;
 }> {
   const now = new Date();
+  const filterIds = getStationQueryFilterIds(
+    input.attractionId,
+    input.subActivityId
+  );
+  const cfgId =
+    input.attractionId === "adventure-ropes"
+      ? toRopesStationQueueId(input.subActivityId ?? "roll-glider")
+      : input.attractionId;
+  const stationMeta = parseStationQueueId(cfgId);
+
   const cfg = await prisma.rideOperationalConfig.findUnique({
-    where: { id: input.attractionId },
+    where: { id: cfgId },
   });
   const currentCode = cfg?.activeBatchCode || "-";
 
@@ -259,11 +627,11 @@ export async function performRideQueueAction(input: {
     const [visitMode, calledRows, queuedRows] = await Promise.all([
       resolveEffectiveRideVisitMode(input.attractionId),
       prisma.workerQueueEntry.findMany({
-        where: { attractionId: input.attractionId, status: "CALLED" },
+        where: { attractionId: { in: filterIds }, status: "CALLED" },
         orderBy: { createdAt: "asc" },
       }),
       prisma.workerQueueEntry.findMany({
-        where: { attractionId: input.attractionId, status: "QUEUED" },
+        where: { attractionId: { in: filterIds }, status: "QUEUED" },
         orderBy: { createdAt: "asc" },
       }),
     ]);
@@ -291,15 +659,15 @@ export async function performRideQueueAction(input: {
       };
     }
 
-    const toCall: typeof queuedRows = [];
+    const orderedQueuedRows = queuedRows.slice().sort(compareActiveQueueEntries);
+    const toCall: typeof orderedQueuedRows = [];
     let pickedPeople = 0;
-    for (const entry of queuedRows) {
+    for (const entry of orderedQueuedRows) {
       const size = Math.max(1, entry.partySize || 1);
       if (pickedPeople + size <= remaining) {
         toCall.push(entry);
         pickedPeople += size;
       } else if (calledRows.length === 0 && toCall.length === 0) {
-        // Always allow calling at least the first group if no one is currently CALLED
         toCall.push(entry);
         pickedPeople += size;
         break;
@@ -326,12 +694,17 @@ export async function performRideQueueAction(input: {
         data: { status: "CALLED", calledAt: now },
       });
 
-      if (cfg) {
-        await tx.rideOperationalConfig.update({
-          where: { id: input.attractionId },
-          data: { activeBatchCode: firstCode },
-        });
-      }
+      await tx.rideOperationalConfig.upsert({
+        where: { id: cfgId },
+        update: { activeBatchCode: firstCode },
+        create: {
+          id: cfgId,
+          displayName: stationMeta.displayName,
+          operationalStatus: "BUKA",
+          activeBatchCode: firstCode,
+          nextBatchSeq: 14,
+        },
+      });
 
       await tx.workerActivityLog.create({
         data: {
@@ -339,22 +712,24 @@ export async function performRideQueueAction(input: {
           staffAccountId: input.staffAccountId ?? null,
           category: "BATCH_EVENT",
           referenceCode: firstCode,
-          summary: `Memanggil ${toCall.length} antrean (${pickedPeople} org, mode ${modeLabel})`,
+          summary: `Memanggil ${toCall.length} antrean ${stationMeta.shortLabel} (${pickedPeople} org, mode ${modeLabel})`,
           statusBadge: "CALLED",
         },
       });
     });
 
+    void notifyCalledEntriesPush(toCall);
+
     return {
       advanced: true,
-      message: `Memanggil ${toCall.length} antrean (${pickedPeople} org, mode ${modeLabel}).`,
+      message: `Memanggil ${toCall.length} antrean ${stationMeta.shortLabel} (${pickedPeople} org, mode ${modeLabel}).`,
       activeBatchCode: firstCode,
     };
   }
 
   const targets = await prisma.workerQueueEntry.findMany({
     where: {
-      attractionId: input.attractionId,
+      attractionId: { in: filterIds },
       status: "CALLED",
       ...(input.entryId ? { id: input.entryId } : {}),
     },
@@ -373,9 +748,13 @@ export async function performRideQueueAction(input: {
   }
 
   const nextStatus = input.action === "MISSED" ? "MISSED" : "COMPLETED";
-  const ticketIds = targets
-    .map((t) => t.visitorTicketId)
-    .filter((id): id is string => Boolean(id));
+  const ticketIds = Array.from(
+    new Set(
+      targets
+        .map((t) => t.visitorTicketId)
+        .filter((id): id is string => Boolean(id))
+    )
+  );
 
   await prisma.$transaction(async (tx) => {
     await tx.workerQueueEntry.updateMany({
@@ -383,17 +762,23 @@ export async function performRideQueueAction(input: {
       data: { status: nextStatus, completedAt: now },
     });
 
-    if (input.action === "MISSED" && ticketIds.length > 0) {
-      await tx.visitorTicket.updateMany({
-        where: {
-          id: { in: ticketIds },
-          queueStatus: { not: "used" },
-        },
-        data: {
-          queueStatus: "not_joined",
-          joinedQueueAt: "",
-        },
-      });
+    if (input.action === "COMPLETE") {
+      await markVisitorTicketsCompletedFromQueueEntries(tx, targets, now);
+    } else if (input.action === "MISSED" && ticketIds.length > 0) {
+      for (const tid of ticketIds) {
+        const remainingActive = await tx.workerQueueEntry.count({
+          where: {
+            visitorTicketId: tid,
+            status: { in: ["QUEUED", "CALLED"] },
+          },
+        });
+        if (remainingActive === 0) {
+          await tx.visitorTicket.updateMany({
+            where: { id: tid, queueStatus: { not: "used" } },
+            data: { queueStatus: "not_joined", joinedQueueAt: "" },
+          });
+        }
+      }
     }
 
     for (const entry of targets) {
@@ -406,7 +791,7 @@ export async function performRideQueueAction(input: {
           summary:
             input.action === "MISSED"
               ? `${entry.participantName} (${entry.ticketNumber}) tidak hadir saat dipanggil`
-              : `Antrean ${entry.ticketNumber} (${entry.participantName}) diselesaikan`,
+              : `Antrean ${entry.ticketNumber} (${entry.participantName}) diselesaikan & tiket otomatis Redeemed`,
           statusBadge: nextStatus,
         },
       });
@@ -417,8 +802,8 @@ export async function performRideQueueAction(input: {
     advanced: true,
     message:
       input.action === "MISSED"
-        ? `${targets.length} antrean ditandai MISSED (tiket dikembalikan ke belum antre).`
-        : `${targets.length} antrean ditandai SELESAI.`,
+        ? `${targets.length} antrean ditandai MISSED.`
+        : `${targets.length} antrean ditandai SELESAI (tiket pengunjung otomatis Redeemed).`,
     activeBatchCode: currentCode,
   };
 }
@@ -443,16 +828,25 @@ export function startQueueBatchScheduler(): void {
           where: { operationalStatus: "BUKA" },
         });
         for (const r of openRides) {
-          if (
-            r.id === "sqp-express" ||
-            r.id === "adventure-ropes" ||
-            r.id === "wall-climbing"
-          ) {
+          if (r.id === "sqp-express" || r.id === "wall-climbing") {
             const hasQueued = await prisma.workerQueueEntry.count({
               where: { attractionId: r.id, status: "QUEUED" },
             });
             if (hasQueued > 0) {
               await advanceRideQueueTurn({ attractionId: r.id });
+            }
+          } else if (r.id === "adventure-ropes") {
+            for (const sub of ROPES_SUB_ACTIVITIES) {
+              const filterIds = getStationQueryFilterIds("adventure-ropes", sub);
+              const hasQueued = await prisma.workerQueueEntry.count({
+                where: { attractionId: { in: filterIds }, status: "QUEUED" },
+              });
+              if (hasQueued > 0) {
+                await advanceRideQueueTurn({
+                  attractionId: "adventure-ropes",
+                  subActivityId: sub,
+                });
+              }
             }
           }
         }
@@ -464,3 +858,4 @@ export function startQueueBatchScheduler(): void {
 
   schedulerHandle.unref();
 }
+

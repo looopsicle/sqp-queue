@@ -8,6 +8,7 @@ import {
 } from "../../middleware/requireAdminAuth.js";
 import {
   RIDE_METADATA,
+  ROPES_STATION_QUERY_IDS,
   formatParkCloseLabelWib,
   getWibDayBoundsUtc,
   getWibParts,
@@ -32,9 +33,11 @@ import {
 } from "../../lib/superAdminCatalog.js";
 import {
   ParkTicketingSettings,
+  getParkShiftPolicySettings,
   getParkTicketingSettings,
   getParkWeatherSettings,
   setAdventureRopesRainSuspended,
+  setParkShiftPolicySettings,
   setTimeBasedTicketingEnabled,
 } from "../../lib/parkSettingsService.js";
 import {
@@ -171,13 +174,30 @@ async function buildAttractionSummary(
       where: { assignedAttractionId: attrId, isActive: true },
     }),
     prisma.workerQueueEntry.count({
-      where: { attractionId: attrId, status: "COMPLETED" },
+      where: {
+        attractionId:
+          attrId === "adventure-ropes"
+            ? { in: [...ROPES_STATION_QUERY_IDS] }
+            : attrId,
+        status: "COMPLETED",
+      },
     }),
     prisma.workerQueueEntry.count({
-      where: { attractionId: attrId, status: "MISSED" },
+      where: {
+        attractionId:
+          attrId === "adventure-ropes"
+            ? { in: [...ROPES_STATION_QUERY_IDS] }
+            : attrId,
+        status: "MISSED",
+      },
     }),
     prisma.workerQueueEntry.count({
-      where: { attractionId: attrId },
+      where: {
+        attractionId:
+          attrId === "adventure-ropes"
+            ? { in: [...ROPES_STATION_QUERY_IDS] }
+            : attrId,
+      },
     }),
   ]);
 
@@ -506,10 +526,20 @@ router.get("/dashboard", async (req: AdminAuthenticatedRequest, res: Response) =
         take: 10,
       }),
       prisma.workerActivityLog.findMany({
-        where: { category: "STAFF_SIGNOUT", statusBadge: "UNREAD" },
+        where: {
+          category: {
+            in: [
+              "STAFF_SIGNOUT",
+              "STAFF_LOGIN",
+              "STAFF_RIDE_SWITCH",
+              "STAFF_AUTO_CLOCKOUT",
+            ],
+          },
+          statusBadge: "UNREAD",
+        },
         include: { staffAccount: { select: { username: true, fullName: true } } },
         orderBy: { createdAt: "desc" },
-        take: 10,
+        take: 15,
       }),
       prisma.workerQueueEntry.findMany({
         where: { createdAt: { gte: bounds.start, lt: bounds.end } },
@@ -527,7 +557,9 @@ router.get("/dashboard", async (req: AdminAuthenticatedRequest, res: Response) =
       return {
         hour: `${String(h).padStart(2, "0")}.00`,
         sqpExpress: inHour.filter((e) => e.attractionId === "sqp-express").length,
-        adventureRopes: inHour.filter((e) => e.attractionId === "adventure-ropes").length,
+        adventureRopes: inHour.filter((e) =>
+          ROPES_STATION_QUERY_IDS.includes(e.attractionId)
+        ).length,
         wallClimbing: inHour.filter((e) => e.attractionId === "wall-climbing").length,
         total: inHour.length,
       };
@@ -565,6 +597,7 @@ router.get("/dashboard", async (req: AdminAuthenticatedRequest, res: Response) =
       attractions,
       unreadSignOutAlerts: unreadSignOutLogs.map((l) => ({
         id: l.id,
+        category: l.category,
         staffName: l.staffAccount?.fullName || l.staffAccount?.username || "Petugas",
         staffUsername: l.staffAccount?.username || "petugas",
         attractionId: l.attractionId,
@@ -1055,7 +1088,9 @@ router.post(
         body.action === "MISSED" ||
         body.action === "COMPLETE"
           ? await performRideQueueAction({
-              attractionId: rawId,
+              attractionId: (isValidAttractionId(rawId)
+                ? rawId
+                : "sqp-express") as Parameters<typeof performRideQueueAction>[0]["attractionId"],
               action: body.action,
               entryId: body.entryId,
               staffAccountId: req.admin!.id,
@@ -2407,22 +2442,59 @@ router.delete("/staff/:staffId", async (req: AdminAuthenticatedRequest, res: Res
   }
 });
 
-// 9. Worker Sign-Out Reason Alerts for Super Admin
+// 9. Worker Shift Lifecycle Alerts & Auto-Clock-Out Policy for Super Admin
+const STAFF_ALERT_CATEGORIES = [
+  "STAFF_SIGNOUT",
+  "STAFF_LOGIN",
+  "STAFF_RIDE_SWITCH",
+  "STAFF_AUTO_CLOCKOUT",
+] as const;
+
+router.get("/settings/shift-policy", async (_req: AdminAuthenticatedRequest, res: Response) => {
+  try {
+    const policy = await getParkShiftPolicySettings();
+    return res.status(200).json(policy);
+  } catch (err) {
+    console.error("GET /api/admin/settings/shift-policy failed:", err);
+    return res.status(500).json({ error: "Gagal memuat pengaturan shift petugas." });
+  }
+});
+
+router.patch("/settings/shift-policy", async (req: AdminAuthenticatedRequest, res: Response) => {
+  try {
+    const body = (req.body ?? {}) as {
+      autoClockOutEnabled?: boolean;
+      idleTimeoutMinutes?: number;
+      shiftCutoffTimesWib?: string[] | string;
+      enforceParkCloseCutoff?: boolean;
+    };
+    const updated = await setParkShiftPolicySettings(body, req.admin?.id ?? null);
+    return res.status(200).json(updated);
+  } catch (err) {
+    console.error("PATCH /api/admin/settings/shift-policy failed:", err);
+    return res.status(500).json({ error: "Gagal menyimpan pengaturan shift petugas." });
+  }
+});
+
 router.get("/alerts/signouts", async (_req: AdminAuthenticatedRequest, res: Response) => {
   try {
     const catalog = await getAttractionCatalog();
     const nameMap = new Map(catalog.map((c) => [c.id, c.name]));
 
     const logs = await prisma.workerActivityLog.findMany({
-      where: { category: "STAFF_SIGNOUT", statusBadge: "UNREAD" },
+      where: {
+        category: { in: [...STAFF_ALERT_CATEGORIES] },
+        statusBadge: "UNREAD",
+      },
       include: { staffAccount: { select: { username: true, fullName: true } } },
       orderBy: { createdAt: "desc" },
-      take: 20,
+      take: 25,
     });
 
     return res.status(200).json({
       alerts: logs.map((l) => ({
         id: l.id,
+        category: l.category,
         staffName: l.staffAccount?.fullName || l.staffAccount?.username || "Petugas",
         staffUsername: l.staffAccount?.username || "petugas",
         attractionId: l.attractionId,
@@ -2437,7 +2509,7 @@ router.get("/alerts/signouts", async (_req: AdminAuthenticatedRequest, res: Resp
     });
   } catch (err) {
     console.error("GET /api/admin/alerts/signouts failed:", err);
-    return res.status(500).json({ error: "Gagal memuat notifikasi sign out petugas." });
+    return res.status(500).json({ error: "Gagal memuat notifikasi aktivitas petugas." });
   }
 });
 
@@ -2447,8 +2519,11 @@ router.patch(
     try {
       const id = String(req.params.id || "").trim();
       const existing = await prisma.workerActivityLog.findUnique({ where: { id } });
-      if (!existing || existing.category !== "STAFF_SIGNOUT") {
-        return res.status(404).json({ error: "Notifikasi sign out tidak ditemukan." });
+      if (
+        !existing ||
+        !(STAFF_ALERT_CATEGORIES as readonly string[]).includes(existing.category)
+      ) {
+        return res.status(404).json({ error: "Notifikasi aktivitas petugas tidak ditemukan." });
       }
       await prisma.workerActivityLog.update({
         where: { id },
@@ -2457,7 +2532,7 @@ router.patch(
       return res.status(200).json({ ok: true, id });
     } catch (err) {
       console.error("PATCH /api/admin/alerts/signouts/:id/ack failed:", err);
-      return res.status(500).json({ error: "Gagal menandai notifikasi sign out." });
+      return res.status(500).json({ error: "Gagal menandai notifikasi aktivitas petugas." });
     }
   }
 );
@@ -2467,13 +2542,16 @@ router.post(
   async (_req: AdminAuthenticatedRequest, res: Response) => {
     try {
       await prisma.workerActivityLog.updateMany({
-        where: { category: "STAFF_SIGNOUT", statusBadge: "UNREAD" },
+        where: {
+          category: { in: [...STAFF_ALERT_CATEGORIES] },
+          statusBadge: "UNREAD",
+        },
         data: { statusBadge: "READ" },
       });
       return res.status(200).json({ ok: true });
     } catch (err) {
       console.error("POST /api/admin/alerts/signouts/ack-all failed:", err);
-      return res.status(500).json({ error: "Gagal menandai semua notifikasi sign out." });
+      return res.status(500).json({ error: "Gagal menandai semua notifikasi aktivitas petugas." });
     }
   }
 );
