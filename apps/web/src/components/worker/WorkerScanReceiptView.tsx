@@ -519,6 +519,34 @@ export function WorkerScanReceiptView({
                     {ocrResult.totalQuantity} orang ({ocrResult.adultCount ?? 0}{" "}
                     dewasa · {ocrResult.childCount ?? 0} anak)
                   </p>
+                  {(ocrResult.detectedAttractionId === "adventure-ropes" ||
+                    ocrResult.rollGliderCount !== undefined ||
+                    ocrResult.ropeCourseCount !== undefined) && (
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                      {ocrResult.rollGliderCount !== undefined &&
+                        ocrResult.rollGliderCount > 0 && (
+                          <span className="inline-flex items-center gap-1 rounded-full bg-[#EDF6E8] text-[#183F2A] border border-[#A8C943]/60 px-2.5 py-0.5 text-[11.5px] font-bold">
+                            Roll Glider: {ocrResult.rollGliderCount}
+                            {ocrResult.bundlingDetected && (
+                              <span className="rounded-full bg-[#4D8B45] text-white px-1.5 py-0.2 text-[10px]">
+                                Bundling SQP
+                              </span>
+                            )}
+                          </span>
+                        )}
+                      {ocrResult.ropeCourseCount !== undefined &&
+                        ocrResult.ropeCourseCount > 0 && (
+                          <span className="inline-flex items-center rounded-full bg-[#FEF6E0] text-[#9C6500] border border-[#F2C94C] px-2.5 py-0.5 text-[11.5px] font-bold">
+                            Rope Course: {ocrResult.ropeCourseCount}
+                          </span>
+                        )}
+                    </div>
+                  )}
+                  {ocrResult.ignoredItems && ocrResult.ignoredItems.length > 0 && (
+                    <p className="mt-1.5 text-[11.5px] text-[#617368]">
+                      Diabaikan (non-wahana): {ocrResult.ignoredItems.join(", ")}
+                    </p>
+                  )}
                 </div>
               </div>
 

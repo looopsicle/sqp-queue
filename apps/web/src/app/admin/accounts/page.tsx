@@ -11,7 +11,10 @@ import {
   downloadCsvFile,
   formatTimeWib,
 } from "../../../lib/adminApi";
-import { isAttractionVisible } from "../../../lib/featureFlags";
+import {
+  HIDE_REGISTERED_ACCOUNTS,
+  isAttractionVisible,
+} from "../../../lib/featureFlags";
 
 interface AccountsResponse {
   registeredAccounts: {
@@ -310,7 +313,9 @@ export default function AccountsPage() {
         <div>
           <h1 className="text-3xl font-extrabold text-[#111B31]">Manajemen Petugas</h1>
           <p className="mt-1 text-sm text-[#5B6B82]">
-            Kelola akun dan akses petugas wahana, akun pengunjung terdaftar, serta sesi tamu 2 hari.
+            {HIDE_REGISTERED_ACCOUNTS
+              ? "Kelola akun dan akses petugas wahana serta sesi tamu 2 hari."
+              : "Kelola akun dan akses petugas wahana, akun pengunjung terdaftar, serta sesi tamu 2 hari."}
           </p>
         </div>
 
@@ -360,18 +365,20 @@ export default function AccountsPage() {
           >
             Akun Petugas ({staffList.length})
           </button>
-          <button
-            type="button"
-            role="tab"
-            id="tab-registered"
-            aria-selected={tab === "registered"}
-            onClick={() => setTab("registered")}
-            className={`sqp-tab cursor-pointer pb-3 text-sm font-bold whitespace-nowrap ${
-              tab === "registered" ? "text-[#4D8B45]" : "text-[#5B6B82]"
-            }`}
-          >
-            Akun Terdaftar ({accountsData?.registeredAccounts.length ?? 0})
-          </button>
+          {!HIDE_REGISTERED_ACCOUNTS && (
+            <button
+              type="button"
+              role="tab"
+              id="tab-registered"
+              aria-selected={tab === "registered"}
+              onClick={() => setTab("registered")}
+              className={`sqp-tab cursor-pointer pb-3 text-sm font-bold whitespace-nowrap ${
+                tab === "registered" ? "text-[#4D8B45]" : "text-[#5B6B82]"
+              }`}
+            >
+              Akun Terdaftar ({accountsData?.registeredAccounts.length ?? 0})
+            </button>
+          )}
           <button
             type="button"
             role="tab"
@@ -398,7 +405,7 @@ export default function AccountsPage() {
                 Pengaturan Jam Shift & Auto Clock-Out Petugas
               </h2>
               <p className="text-xs text-[#5B6B82]">
-                Otomatis mengeluarkan sesi petugas yang idle atau melewati jam akhir shift dan mengirim notifikasi ke Super Admin.
+                Otomatis mengeluarkan sesi petugas yang melewati jam akhir shift atau jam tutup operasional dan mengirim notifikasi ke Super Admin.
               </p>
             </div>
             <label className="inline-flex items-center gap-2 text-xs font-bold text-[#183F2A] cursor-pointer">
@@ -416,26 +423,7 @@ export default function AccountsPage() {
               Aktifkan Auto Clock-Out
             </label>
           </div>
-          <div className="grid gap-3 sm:grid-cols-3 items-end">
-            <div>
-              <label htmlFor="shift-idle-min" className="block text-xs font-bold text-[#5B6B82]">
-                Batas Idle (menit)
-              </label>
-              <input
-                id="shift-idle-min"
-                type="number"
-                min={5}
-                max={480}
-                value={shiftPolicy.idleTimeoutMinutes}
-                onChange={(e) =>
-                  setShiftPolicy((p) => ({
-                    ...p,
-                    idleTimeoutMinutes: Number(e.target.value) || 60,
-                  }))
-                }
-                className="mt-1 w-full rounded-lg border border-[#DCE4D8] bg-white px-3 py-2 text-sm font-semibold"
-              />
-            </div>
+          <div className="grid gap-3 sm:grid-cols-2 items-end">
             <div>
               <label htmlFor="shift-cutoffs" className="block text-xs font-bold text-[#5B6B82]">
                 Jam Akhir Shift WIB (pisah koma)
@@ -659,7 +647,7 @@ export default function AccountsPage() {
           </>
         )}
 
-        {tab === "registered" && (
+        {!HIDE_REGISTERED_ACCOUNTS && tab === "registered" && (
           <div
             tabIndex={0}
             role="region"

@@ -163,7 +163,10 @@ router.get("/config", async (req: AuthenticatedRequest, res: Response) => {
       clockPastParkClose,
       timeBasedTicketingEnabled: policy.timeBasedTicketingEnabled,
       adventureRopesRainSuspended: weather.adventureRopesRainSuspended,
-      geminiAvailable: Boolean((process.env.GEMINI_API_KEY || "").trim()),
+      geminiAvailable: Boolean(
+        (process.env.OPENROUTER_API_KEY || "").trim() ||
+          (process.env.GEMINI_API_KEY || "").trim()
+      ),
       effectiveVisitMode: visitMode.effectiveVisitMode,
       globalVisitMode: visitMode.globalMode,
       activeBatchCapacity: visitMode.activeBatchCapacity,

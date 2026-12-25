@@ -27,15 +27,87 @@ export function parseStrictReceiptText(
   adultCount?: number | undefined;
   childCount?: number | undefined;
   totalQuantity?: number | undefined;
+  rollGliderCount?: number | undefined;
+  ropeCourseCount?: number | undefined;
+  bundlingDetected?: boolean | undefined;
+  ignoredItems?: string[] | undefined;
   totalAmount?: string | undefined;
 } {
   const normalized = rawText.replace(/\r/g, "");
+
+  // Parse line-by-line for Adventure Ropes whitelist & non-ride filtering
+  const lines = normalized
+    .split("\n")
+    .map((l) => l.trim())
+    .filter(Boolean);
+  let rollGliderCount = 0;
+  let ropeCourseCount = 0;
+  let bundlingDetected = false;
+  const ignoredItems: string[] = [];
+
+  const nonRidePattern =
+    /\b(BUBBLE\s*GUN|BUBBLE|TOY|MAINAN|MINUM|MINUMAN|DRINK|SNACK|AIR\s*MINERAL|MAKAN|FOOD|MERCH|SOUVENIR|PARKIR|PARKING|PAJAK|TAX|TOTAL|SUBTOTAL|PROMO|DISKON|DISCOUNT|KEMBALI|TUNAI|QRIS|CASH|CHANGE|KANTONG)\b/i;
+  const bundlingRollGliderPattern =
+    /BUNDL(?:ING|E).*ROLL\s*GLIDER|ROLL\s*GLIDER.*BUNDL(?:ING|E)/i;
+  const ropeCourseAddOnPattern =
+    /TAMBAHAN\s*(?:TIKET\s*)?ROPE\s*COURSE|ROPE\s*COURSE/i;
+  const rollGliderLinePattern = /ROLL\s*GLIDER/i;
+
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const nextLine = lines[i + 1] ?? "";
+    const qtyInLine = line.match(/(\d+)\s*[xX*]\s*Rp\.?\s*[\d.,]+/i);
+    const qtyInNext = !qtyInLine
+      ? nextLine.match(/(\d+)\s*[xX*]\s*Rp\.?\s*[\d.,]+/i)
+      : null;
+    const itemQty = qtyInLine?.[1]
+      ? parseInt(qtyInLine[1], 10)
+      : qtyInNext?.[1]
+        ? parseInt(qtyInNext[1], 10)
+        : 0;
+    const safeQty = itemQty > 0 && itemQty <= 50 ? itemQty : 0;
+
+    if (bundlingRollGliderPattern.test(line)) {
+      bundlingDetected = true;
+      rollGliderCount += safeQty > 0 ? safeQty : 1;
+      if (!qtyInLine && qtyInNext) i += 1;
+      continue;
+    }
+    if (ropeCourseAddOnPattern.test(line)) {
+      ropeCourseCount += safeQty > 0 ? safeQty : 1;
+      if (!qtyInLine && qtyInNext) i += 1;
+      continue;
+    }
+    if (rollGliderLinePattern.test(line)) {
+      rollGliderCount += safeQty > 0 ? safeQty : 1;
+      if (!qtyInLine && qtyInNext) i += 1;
+      continue;
+    }
+
+    if (
+      nonRidePattern.test(line) &&
+      !/TOTAL\s+TAX|SUBTOTAL|^TOTAL\b|^PROMO\b|^QRIS\b|^TUNAI\b|^CASH\b|^KEMBALI\b/i.test(
+        line
+      ) &&
+      !/^\d+\s*[xX*]\s*Rp/i.test(line)
+    ) {
+      const cleaned = line
+        .replace(/\d+\s*[xX*]\s*Rp\.?\s*[\d.,]+.*/i, "")
+        .replace(/Rp\.?\s*[\d.,]+.*/i, "")
+        .trim();
+      if (cleaned && !ignoredItems.includes(cleaned)) {
+        ignoredItems.push(cleaned);
+      }
+    }
+  }
 
   // Detect Ride ONLY from explicit keywords on the receipt
   let detectedAttractionId: AttractionId | "unknown" = "unknown";
   let kiosk: string | undefined;
 
   if (
+    rollGliderCount > 0 ||
+    ropeCourseCount > 0 ||
     /Adventure\s*ropes|ROLL\s*GLIDER|HIGH\s*ROPES|KIDDY\s*ROPES|ROPE\s*COURSE/i.test(
       normalized
     )
@@ -74,12 +146,22 @@ export function parseStrictReceiptText(
 
   // Extract Quantity lines cleanly (e.g. "3 x Rp 40.000 = 120.000" or "2 Dewasa", "1 Anak")
   let qtySum = 0;
-  const lineQtyMatches = Array.from(
-    normalized.matchAll(/(\d+)\s*[xX*]\s*Rp\.?\s*[\d.,]+/gi)
-  );
-  for (const m of lineQtyMatches) {
-    const n = parseInt(m[1] || "0", 10);
-    if (n > 0 && n <= 50) qtySum += n;
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i]!;
+    const prevLine = i > 0 ? lines[i - 1]! : "";
+    if (
+      nonRidePattern.test(line) ||
+      (/^\d+\s*[xX*]\s*Rp/i.test(line) && nonRidePattern.test(prevLine))
+    ) {
+      continue;
+    }
+    const lineQtyMatches = Array.from(
+      line.matchAll(/(\d+)\s*[xX*]\s*Rp\.?\s*[\d.,]+/gi)
+    );
+    for (const m of lineQtyMatches) {
+      const n = parseInt(m[1] || "0", 10);
+      if (n > 0 && n <= 50) qtySum += n;
+    }
   }
 
   const adultExplicitMatch = normalized.match(/(\d+)\s*(?:dewasa|adult)/i);
@@ -95,7 +177,12 @@ export function parseStrictReceiptText(
   let childCount: number | undefined;
   let totalQuantity: number | undefined;
 
-  if (explicitAdults > 0 || explicitChildren > 0) {
+  if (rollGliderCount > 0 || ropeCourseCount > 0) {
+    const combinedTotal = Math.max(rollGliderCount, ropeCourseCount);
+    adultCount = explicitAdults > 0 || explicitChildren > 0 ? explicitAdults : combinedTotal;
+    childCount = explicitAdults > 0 || explicitChildren > 0 ? explicitChildren : 0;
+    totalQuantity = combinedTotal;
+  } else if (explicitAdults > 0 || explicitChildren > 0) {
     adultCount = explicitAdults;
     childCount = explicitChildren;
     totalQuantity = explicitAdults + explicitChildren;
@@ -119,6 +206,11 @@ export function parseStrictReceiptText(
     adultCount,
     childCount,
     totalQuantity,
+    ...(rollGliderCount > 0 || ropeCourseCount > 0
+      ? { rollGliderCount, ropeCourseCount }
+      : {}),
+    ...(bundlingDetected ? { bundlingDetected: true } : {}),
+    ...(ignoredItems.length > 0 ? { ignoredItems } : {}),
     totalAmount: totalMatch?.[1] ? `Rp ${totalMatch[1]}` : undefined,
   };
 }
@@ -126,6 +218,7 @@ export function parseStrictReceiptText(
 export type BackupOcrProvider = "tesseract" | "paddleocr" | "none";
 
 const MAX_OCR_IMAGE_BYTES = 5 * 1024 * 1024;
+const DEFAULT_OPENROUTER_OCR_MODEL = "openrouter/free";
 const DEFAULT_GEMINI_OCR_MODEL = "gemini-3.5-flash-lite";
 const DEFAULT_GEMINI_OCR_FALLBACK_MODEL = "gemini-3-flash-preview";
 
@@ -185,6 +278,14 @@ function validateReceiptImageDataUrl(
   };
 }
 
+function resolveOpenRouterOcrModel(): string {
+  const configured = (process.env.OPENROUTER_OCR_MODEL || "").trim();
+  if (!configured || !/^[a-zA-Z0-9._:/-]+$/.test(configured)) {
+    return DEFAULT_OPENROUTER_OCR_MODEL;
+  }
+  return configured;
+}
+
 function resolveGeminiOcrModel(): string {
   const configured = (process.env.GEMINI_OCR_MODEL || "").trim();
   if (!configured || !/^[a-zA-Z0-9._-]+$/.test(configured)) {
@@ -227,6 +328,10 @@ interface GeminiExtractedSchema {
   adultCount?: number | null;
   childCount?: number | null;
   totalQuantity?: number | null;
+  rollGliderCount?: number | null;
+  ropeCourseCount?: number | null;
+  bundlingDetected?: boolean | null;
+  ignoredItems?: string[] | null;
   totalAmount?: string | null;
   confidence?: number | null;
 }
@@ -248,11 +353,184 @@ const GEMINI_RECEIPT_RESPONSE_SCHEMA = {
     adultCount: { type: "INTEGER", nullable: true },
     childCount: { type: "INTEGER", nullable: true },
     totalQuantity: { type: "INTEGER", nullable: true },
+    rollGliderCount: { type: "INTEGER", nullable: true },
+    ropeCourseCount: { type: "INTEGER", nullable: true },
+    bundlingDetected: { type: "BOOLEAN", nullable: true },
+    ignoredItems: {
+      type: "ARRAY",
+      items: { type: "STRING" },
+      nullable: true,
+    },
     totalAmount: { type: "STRING", nullable: true },
     confidence: { type: "NUMBER", nullable: true },
   },
   required: ["readable", "detectedAttractionId", "confidence"],
 };
+
+function buildReceiptOcrPrompt(
+  expectedAttractionId: WorkerQrAttractionId,
+  includeJsonShape = false
+): string {
+  const lines = [
+    "You are inspecting a thermal POS ticket receipt for Scientia Square Park (SQP) in Indonesian or English.",
+    `The staff portal currently expects ride: ${expectedAttractionId}.`,
+    "Extract ONLY facts directly visible in the image. NEVER fabricate, guess, or default missing values.",
+    "Rules:",
+    "1. Set readable=false if blurry, cut off, blank, not an SQP receipt, or missing a legible Order Number / No. Struk / Receipt No. or ticket quantity.",
+    "2. Classify detectedAttractionId as 'sqp-express' (Mini Train / SQP Express / Kereta), 'adventure-ropes' (Adventure Rope / Roll Glider / High Ropes / Kiddy Rope / Rope Course), 'wall-climbing', or 'unknown'. Do NOT default unclear rides to sqp-express.",
+    "3. Extract orderNumber (e.g. 'Order Number', 'No. Struk', 'Receipt No.') and optional orderRef (e.g. 'Order Ref: SQP-...').",
+    "4. Sum quantities across all matching attraction line items (e.g. '2 x Rp 40.000', '2 Dewasa', '1 Anak'); split adultCount and childCount only if explicitly shown, otherwise set adultCount=totalQuantity and childCount=0.",
+    "5. Ignore promo/tax lines (such as PROMO or Total Tax) when counting participants.",
+    "6. Adventure Ropes WHITELIST & mixed-receipt filtering (when expectedAttractionId is 'adventure-ropes' or receipt shows Adventure Ropes items):",
+    "   - ONLY recognize these 3 ride items:",
+    "     a) 'Tiket Roll Glider' (Weekday Rp35.000 / Weekend, Holiday, Peak Rp50.000) -> counts toward rollGliderCount.",
+    "     b) 'Bundling Tiket Masuk SQP & Roll Glider' (Weekday Rp70.000 / Weekend, Holiday, Peak Rp130.000) -> counts toward rollGliderCount AND set bundlingDetected=true.",
+    "     c) 'Tambahan Tiket Rope Course' (Weekday Rp25.000 / Weekend, Holiday, Peak Rp40.000) -> counts toward ropeCourseCount.",
+    "   - IGNORE non-ride items: bubble guns, toys, souvenirs, drinks, food, snacks, parking, tax, promos, and standalone park entry tickets without Roll Glider. List ignored item names in ignoredItems.",
+    "   - Do NOT add ignored item quantities to adultCount, childCount, or totalQuantity.",
+    "   - Set totalQuantity = max(rollGliderCount, ropeCourseCount) (Tambahan Tiket Rope Course is an add-on riding course, while storing both rollGliderCount and ropeCourseCount accurately).",
+    "   - If expectedAttractionId is 'adventure-ropes' and ZERO Adventure Ropes whitelisted items appear on the receipt (e.g. only Bubble Gun), set readable=false with an explicit Indonesian unreadableReason.",
+    includeJsonShape
+      ? '7. Return ONLY a valid raw JSON object (no markdown fences, no commentary) with exactly these keys: {"readable": boolean, "unreadableReason": string|null, "kiosk": string|null, "detectedAttractionId": "sqp-express"|"adventure-ropes"|"wall-climbing"|"unknown"|null, "orderNumber": string|null, "orderRef": string|null, "timestamp": string|null, "adultCount": number|null, "childCount": number|null, "totalQuantity": number|null, "rollGliderCount": number|null, "ropeCourseCount": number|null, "bundlingDetected": boolean|null, "ignoredItems": string[]|null, "totalAmount": string|null, "confidence": number|null}.'
+      : "7. Return strictly JSON matching the response schema.",
+  ];
+  return lines.join("\n");
+}
+
+function parseJsonObjectFromLlmText(rawText: string): GeminiExtractedSchema | null {
+  const trimmed = rawText
+    .trim()
+    .replace(/^```(?:json)?\s*/i, "")
+    .replace(/\s*```$/i, "")
+    .trim();
+  const candidates: string[] = [trimmed];
+  const firstBrace = trimmed.indexOf("{");
+  const lastBrace = trimmed.lastIndexOf("}");
+  if (firstBrace !== -1 && lastBrace > firstBrace) {
+    const sliced = trimmed.slice(firstBrace, lastBrace + 1);
+    if (sliced !== trimmed) candidates.push(sliced);
+  }
+  for (const candidate of candidates) {
+    try {
+      const parsed: unknown = JSON.parse(candidate);
+      if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+        return parsed as GeminiExtractedSchema;
+      }
+    } catch {
+      // try next candidate
+    }
+  }
+  return null;
+}
+
+async function callOpenRouterVisionReceiptOcr(
+  image: ValidatedReceiptImage,
+  expectedAttractionId: WorkerQrAttractionId,
+  model: string
+): Promise<
+  | { kind: "ok"; data: GeminiExtractedSchema; model: string }
+  | { kind: "fallback"; reason: string; missingKey?: boolean }
+> {
+  const apiKey = (process.env.OPENROUTER_API_KEY || "").trim();
+  if (!apiKey) {
+    return {
+      kind: "fallback",
+      reason: "OPENROUTER_API_KEY not configured",
+      missingKey: true,
+    };
+  }
+
+  const referer =
+    (process.env.FRONTEND_URL || "").split(",")[0]?.trim() ||
+    "https://sqp.pradita.site";
+  const prompt = buildReceiptOcrPrompt(expectedAttractionId, true);
+
+  const disableReasoning =
+    process.env.OPENROUTER_DISABLE_REASONING === "true" ||
+    (process.env.OPENROUTER_DISABLE_REASONING !== "false" &&
+      /^qwen\//i.test(model));
+
+  try {
+    const response = await fetch(
+      "https://openrouter.ai/api/v1/chat/completions",
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${apiKey}`,
+          "HTTP-Referer": referer,
+          "X-Title": "SQP Virtual Queue",
+          "Content-Type": "application/json",
+        },
+        signal: AbortSignal.timeout(25000),
+        body: JSON.stringify({
+          model,
+          temperature: 0.1,
+          ...(disableReasoning ? { reasoning: { enabled: false } } : {}),
+          messages: [
+            {
+              role: "user",
+              content: [
+                { type: "text", text: prompt },
+                {
+                  type: "image_url",
+                  image_url: { url: image.normalizedDataUrl },
+                },
+              ],
+            },
+          ],
+        }),
+      }
+    );
+
+    if (!response.ok) {
+      return {
+        kind: "fallback",
+        reason: `OpenRouter (${model}) HTTP ${response.status}`,
+      };
+    }
+
+    const json = (await response.json()) as {
+      model?: string;
+      choices?: Array<{
+        message?: {
+          content?: string | Array<{ type?: string; text?: string }>;
+        };
+      }>;
+    };
+
+    const content = json.choices?.[0]?.message?.content;
+    const rawText =
+      typeof content === "string"
+        ? content
+        : Array.isArray(content)
+          ? content
+              .map((part) => (typeof part?.text === "string" ? part.text : ""))
+              .join("\n")
+          : "";
+
+    if (!rawText.trim()) {
+      return {
+        kind: "fallback",
+        reason: `Empty OpenRouter (${json.model || model}) response`,
+      };
+    }
+
+    const parsed = parseJsonObjectFromLlmText(rawText);
+    if (!parsed) {
+      return {
+        kind: "fallback",
+        reason: `Invalid JSON from OpenRouter (${json.model || model})`,
+      };
+    }
+
+    return { kind: "ok", data: parsed, model: json.model || model };
+  } catch (err) {
+    return {
+      kind: "fallback",
+      reason: err instanceof Error ? err.message : "OpenRouter request error",
+    };
+  }
+}
 
 async function callGeminiVisionReceiptOcr(
   image: ValidatedReceiptImage,
@@ -271,18 +549,7 @@ async function callGeminiVisionReceiptOcr(
     };
   }
 
-  const prompt = [
-    "You are inspecting a thermal POS ticket receipt for Scientia Square Park (SQP) in Indonesian or English.",
-    `The staff portal currently expects ride: ${expectedAttractionId}.`,
-    "Extract ONLY facts directly visible in the image. NEVER fabricate, guess, or default missing values.",
-    "Rules:",
-    "1. Set readable=false if blurry, cut off, blank, not an SQP receipt, or missing a legible Order Number / No. Struk / Receipt No. or ticket quantity.",
-    "2. Classify detectedAttractionId as 'sqp-express' (Mini Train / SQP Express / Kereta), 'adventure-ropes' (Adventure Rope / Roll Glider / High Ropes / Kiddy Rope / Rope Course), 'wall-climbing', or 'unknown'. Do NOT default unclear rides to sqp-express.",
-    "3. Extract orderNumber (e.g. 'Order Number', 'No. Struk', 'Receipt No.') and optional orderRef (e.g. 'Order Ref: SQP-...').",
-    "4. Sum quantities across all matching attraction line items (e.g. '2 x Rp 40.000', '2 Dewasa', '1 Anak'); split adultCount and childCount only if explicitly shown, otherwise set adultCount=totalQuantity and childCount=0.",
-    "5. Ignore promo/tax lines (such as PROMO or Total Tax) when counting participants.",
-    "6. Return strictly JSON matching the response schema.",
-  ].join("\n");
+  const prompt = buildReceiptOcrPrompt(expectedAttractionId, false);
 
   try {
     const endpoint = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(
@@ -446,6 +713,10 @@ async function validateExtractedReceiptForRide(params: {
   adultCount?: number | undefined;
   childCount?: number | undefined;
   totalQuantity?: number | undefined;
+  rollGliderCount?: number | undefined;
+  ropeCourseCount?: number | undefined;
+  bundlingDetected?: boolean | undefined;
+  ignoredItems?: string[] | undefined;
   totalAmount?: string | undefined;
   confidence: number;
   rawText?: string | undefined;
@@ -578,6 +849,16 @@ async function validateExtractedReceiptForRide(params: {
     adultCount: adults,
     childCount: children,
     totalQuantity: params.totalQuantity,
+    ...(params.rollGliderCount !== undefined
+      ? { rollGliderCount: params.rollGliderCount }
+      : {}),
+    ...(params.ropeCourseCount !== undefined
+      ? { ropeCourseCount: params.ropeCourseCount }
+      : {}),
+    ...(params.bundlingDetected ? { bundlingDetected: true } : {}),
+    ...(params.ignoredItems && params.ignoredItems.length > 0
+      ? { ignoredItems: params.ignoredItems }
+      : {}),
     totalAmount: params.totalAmount,
     confidence: params.confidence,
     rawText: params.rawText,
@@ -608,6 +889,10 @@ function validateParsedReceiptTextForRide(params: {
     adultCount: parsed.adultCount,
     childCount: parsed.childCount,
     totalQuantity: parsed.totalQuantity,
+    rollGliderCount: parsed.rollGliderCount,
+    ropeCourseCount: parsed.ropeCourseCount,
+    bundlingDetected: parsed.bundlingDetected,
+    ignoredItems: parsed.ignoredItems,
     totalAmount: parsed.totalAmount,
     confidence:
       typeof params.confidence === "number"
@@ -621,7 +906,8 @@ function validateParsedReceiptTextForRide(params: {
 
 /**
  * Runs Hybrid Receipt OCR for SQP Express or Roll Glider staff:
- * - Primary: Gemini Vision (configured via GEMINI_API_KEY + GEMINI_OCR_MODEL)
+ * - Primary: OpenRouter Vision (OPENROUTER_API_KEY + OPENROUTER_OCR_MODEL, default "openrouter/free")
+ * - Secondary: Gemini Vision (GEMINI_API_KEY + GEMINI_OCR_MODEL)
  * - Pluggable Backup (OCR_FALLBACK_PROVIDER): PaddleOCR HTTP adapter -> Tesseract local fallback -> none
  */
 export async function analyzeWorkerReceiptOcr(input: {
@@ -654,43 +940,93 @@ export async function analyzeWorkerReceiptOcr(input: {
       };
     }
 
-    const primaryModel = resolveGeminiOcrModel();
-    let geminiRes = await callGeminiVisionReceiptOcr(
+    const failureReasons: string[] = [];
+    let visionRes:
+      | { kind: "ok"; data: GeminiExtractedSchema; model: string }
+      | { kind: "fallback"; reason: string; missingKey?: boolean } = {
+      kind: "fallback",
+      reason: "No cloud vision API key configured",
+      missingKey: true,
+    };
+
+    const openRouterModel = resolveOpenRouterOcrModel();
+    const openRouterRes = await callOpenRouterVisionReceiptOcr(
       validated.image,
       input.expectedAttractionId,
-      primaryModel
+      openRouterModel
     );
-    let combinedGeminiReason = geminiRes.kind === "fallback" ? geminiRes.reason : "";
+    if (openRouterRes.kind === "ok") {
+      visionRes = openRouterRes;
+    } else if (!openRouterRes.missingKey) {
+      failureReasons.push(openRouterRes.reason);
+    }
 
-    if (geminiRes.kind === "fallback" && !geminiRes.missingKey) {
-      const fallbackModel = resolveGeminiOcrFallbackModel(primaryModel);
-      if (fallbackModel) {
-        const secondaryRes = await callGeminiVisionReceiptOcr(
-          validated.image,
-          input.expectedAttractionId,
-          fallbackModel
-        );
-        if (secondaryRes.kind === "ok") {
-          geminiRes = secondaryRes;
-        } else {
-          combinedGeminiReason = `${geminiRes.reason}; ${secondaryRes.reason}`;
+    if (visionRes.kind !== "ok") {
+      const primaryModel = resolveGeminiOcrModel();
+      let geminiRes = await callGeminiVisionReceiptOcr(
+        validated.image,
+        input.expectedAttractionId,
+        primaryModel
+      );
+      if (geminiRes.kind === "ok") {
+        visionRes = geminiRes;
+      } else {
+        if (!geminiRes.missingKey) {
+          failureReasons.push(geminiRes.reason);
+          const fallbackModel = resolveGeminiOcrFallbackModel(primaryModel);
+          if (fallbackModel) {
+            const secondaryRes = await callGeminiVisionReceiptOcr(
+              validated.image,
+              input.expectedAttractionId,
+              fallbackModel
+            );
+            if (secondaryRes.kind === "ok") {
+              visionRes = secondaryRes;
+            } else {
+              failureReasons.push(secondaryRes.reason);
+            }
+          }
+        } else if (
+          openRouterRes.kind === "fallback" &&
+          openRouterRes.missingKey
+        ) {
+          failureReasons.push(
+            "OPENROUTER_API_KEY / GEMINI_API_KEY not configured"
+          );
         }
       }
     }
 
-    if (geminiRes.kind === "ok") {
-      const d = geminiRes.data;
+    const combinedVisionReason = failureReasons.join("; ");
+
+    if (visionRes.kind === "ok") {
+      const d = visionRes.data;
       const detected: AttractionId | "unknown" =
         d.detectedAttractionId === "sqp-express" ||
         d.detectedAttractionId === "adventure-ropes" ||
         d.detectedAttractionId === "wall-climbing"
           ? d.detectedAttractionId
           : "unknown";
+      const rollGliderCount =
+        typeof d.rollGliderCount === "number" && d.rollGliderCount >= 0
+          ? Math.round(d.rollGliderCount)
+          : undefined;
+      const ropeCourseCount =
+        typeof d.ropeCourseCount === "number" && d.ropeCourseCount >= 0
+          ? Math.round(d.ropeCourseCount)
+          : undefined;
+      const ignoredItems = Array.isArray(d.ignoredItems)
+        ? d.ignoredItems.filter(
+            (x): x is string => typeof x === "string" && x.trim().length > 0
+          )
+        : undefined;
       const totalQty =
         typeof d.totalQuantity === "number" && d.totalQuantity > 0
           ? Math.round(d.totalQuantity)
-          : (typeof d.adultCount === "number" ? d.adultCount : 0) +
-            (typeof d.childCount === "number" ? d.childCount : 0);
+          : rollGliderCount !== undefined || ropeCourseCount !== undefined
+            ? Math.max(rollGliderCount ?? 0, ropeCourseCount ?? 0)
+            : (typeof d.adultCount === "number" ? d.adultCount : 0) +
+              (typeof d.childCount === "number" ? d.childCount : 0);
 
       return validateExtractedReceiptForRide({
         engine: "gemini-vision",
@@ -707,6 +1043,10 @@ export async function analyzeWorkerReceiptOcr(input: {
         childCount:
           typeof d.childCount === "number" ? Math.max(0, d.childCount) : undefined,
         totalQuantity: totalQty > 0 ? totalQty : undefined,
+        rollGliderCount,
+        ropeCourseCount,
+        bundlingDetected: Boolean(d.bundlingDetected),
+        ignoredItems,
         totalAmount: d.totalAmount ?? undefined,
         confidence: typeof d.confidence === "number" ? d.confidence : 0.85,
       });
@@ -727,7 +1067,7 @@ export async function analyzeWorkerReceiptOcr(input: {
         ok: false,
         engine: "tesseract-local",
         fallbackToLocalOcr: true,
-        errorReason: `${combinedGeminiReason}; ${paddleRes.reason}`,
+        errorReason: `${combinedVisionReason}; ${paddleRes.reason}`,
         detectedAttractionId: "unknown",
         confidence: 0,
       };
@@ -738,7 +1078,7 @@ export async function analyzeWorkerReceiptOcr(input: {
         ok: false,
         engine: "tesseract-local",
         fallbackToLocalOcr: true,
-        errorReason: combinedGeminiReason,
+        errorReason: combinedVisionReason,
         detectedAttractionId: "unknown",
         confidence: 0,
       };
@@ -748,7 +1088,7 @@ export async function analyzeWorkerReceiptOcr(input: {
       ok: false,
       engine: "unreadable",
       errorCode: "UNREADABLE",
-      errorReason: `Gemini OCR gagal (${combinedGeminiReason}) dan fallback OCR dinonaktifkan. Silakan foto ulang atau gunakan Input Manual.`,
+      errorReason: `Vision OCR gagal (${combinedVisionReason}) dan fallback OCR dinonaktifkan. Silakan foto ulang atau gunakan Input Manual.`,
       detectedAttractionId: "unknown",
       confidence: 0,
     };

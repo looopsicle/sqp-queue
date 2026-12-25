@@ -330,6 +330,53 @@ export function formatTimeColonWib(now: Date = new Date()): string {
   )}`;
 }
 
+/**
+ * Returns the WIB calendar day key ("YYYY-MM-DD") for daily counter rollovers.
+ */
+export function getWibDateKey(now: Date = new Date()): string {
+  const p = getWibParts(now);
+  const mm = String(p.month + 1).padStart(2, "0");
+  const dd = String(p.dayOfMonth).padStart(2, "0");
+  return `${p.year}-${mm}-${dd}`;
+}
+
+/**
+ * Formats SQP Express batch ticket numbers as B{batch}N{seq} (e.g. B1N01, B2N10).
+ */
+export function formatQueueCodeFromBatch(
+  batchNumber: number,
+  ticketSeq: number
+): string {
+  const safeBatch = Math.max(1, Math.floor(batchNumber));
+  const safeSeq = Math.max(1, Math.floor(ticketSeq));
+  return `B${safeBatch}N${String(safeSeq).padStart(2, "0")}`;
+}
+
+/**
+ * Parses SQP Express B{batch}N{seq} codes (returns null for KR-/RC-/RG-/A- formats).
+ */
+export function parseBatchTicketNumber(
+  ticketNumber: string
+): { batch: number; seq: number } | null {
+  const match = ticketNumber.trim().match(/^B(\d+)N(\d+)$/i);
+  if (!match?.[1] || !match[2]) return null;
+  const batch = parseInt(match[1], 10);
+  const seq = parseInt(match[2], 10);
+  if (!Number.isFinite(batch) || !Number.isFinite(seq)) return null;
+  return { batch, seq };
+}
+
+/**
+ * Computes the estimated boarding wall-clock time ("HH:mm") in WIB.
+ */
+export function computeEstimatedBoardingClockWib(
+  waitMinutes: number,
+  now: Date = new Date()
+): string {
+  const safeMinutes = Number.isFinite(waitMinutes) ? Math.max(0, waitMinutes) : 0;
+  return formatTimeColonWib(new Date(now.getTime() + safeMinutes * 60 * 1000));
+}
+
 export function getWibDayBoundsUtc(dateStr?: string): {
   start: Date;
   end: Date;

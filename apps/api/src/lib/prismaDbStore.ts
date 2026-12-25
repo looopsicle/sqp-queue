@@ -25,6 +25,7 @@ import {
   ROPES_SUB_ACTIVITIES,
   STATION_QUEUE_META,
   computeEligibleRopesCourses,
+  computeEstimatedBoardingClockWib,
   computeSameDayExpiryWib,
   formatParkCloseLabelWib,
   formatShortUsedDateWib,
@@ -45,7 +46,10 @@ import {
   getParkWeatherSettings,
 } from "./parkSettingsService.js";
 import { resolveEffectiveRideVisitMode } from "./superAdminCatalog.js";
-import { compareActiveQueueEntries } from "./workerQueueService.js";
+import {
+  allocateNextQueueTicketNumber,
+  compareActiveQueueEntries,
+} from "./workerQueueService.js";
 
 function resolveRepoRootDir(): string {
   const cwd = process.cwd();
@@ -505,6 +509,7 @@ async function enrichTicketsWithQueueCallState(
         let subCalledTicketNumber: string | undefined;
         let subAhead: number | undefined;
         let subWait: number | undefined;
+        let subBoardingClock: string | undefined;
         let subPartySize = courseDefaults.defaultPartySize;
 
         if (subEntry) {
@@ -538,6 +543,7 @@ async function enrichTicketsWithQueueCallState(
             if (subEntry.status === "CALLED") {
               subAhead = 0;
               subWait = 0;
+              subBoardingClock = "Now!";
             } else {
               const ahead =
                 myIdx > 0 ? orderedStationEntries.slice(0, myIdx) : [];
@@ -547,6 +553,7 @@ async function enrichTicketsWithQueueCallState(
               );
               subWait =
                 subAhead === 0 ? dur : Math.ceil(subAhead / cap) * dur;
+              subBoardingClock = computeEstimatedBoardingClockWib(subWait);
             }
           }
         }
@@ -572,6 +579,7 @@ async function enrichTicketsWithQueueCallState(
             : {}),
           ...(subAhead !== undefined ? { peopleAheadCount: subAhead } : {}),
           ...(subWait !== undefined ? { estimatedWaitMinutes: subWait } : {}),
+          ...(subBoardingClock ? { estimatedBoardingClock: subBoardingClock } : {}),
         };
         subQueues[subId] = stateObj;
         if (stateObj.queueStatus === "in_queue") {
@@ -615,6 +623,14 @@ async function enrichTicketsWithQueueCallState(
               ...(prioritizedActive.peopleAheadCount !== undefined
                 ? { peopleAheadCount: prioritizedActive.peopleAheadCount }
                 : {}),
+              ...(prioritizedActive.estimatedBoardingClock
+                ? {
+                    estimatedBoardingClock:
+                      prioritizedActive.estimatedBoardingClock,
+                    estimatedBoardingTime:
+                      prioritizedActive.estimatedBoardingClock,
+                  }
+                : {}),
             }
           : effectiveQueueStatus === "not_joined"
             ? {
@@ -646,6 +662,7 @@ async function enrichTicketsWithQueueCallState(
 
     let estimatedWaitMinutes = ticket.estimatedWaitMinutes;
     let peopleAheadCount = ticket.peopleAheadCount;
+    let estimatedBoardingClock: string | undefined;
     let liveQueueNodes = ticket.queueNodes;
 
     if (
@@ -662,6 +679,7 @@ async function enrichTicketsWithQueueCallState(
       if (entry.status === "CALLED") {
         peopleAheadCount = 0;
         estimatedWaitMinutes = 0;
+        estimatedBoardingClock = "Now!";
       } else {
         const ahead = myIdx > 0 ? orderedRideEntries.slice(0, myIdx) : [];
         peopleAheadCount = ahead.reduce(
@@ -672,6 +690,8 @@ async function enrichTicketsWithQueueCallState(
           peopleAheadCount === 0
             ? dur
             : Math.ceil(peopleAheadCount / cap) * dur;
+        estimatedBoardingClock =
+          computeEstimatedBoardingClockWib(estimatedWaitMinutes);
       }
     }
 
@@ -688,6 +708,12 @@ async function enrichTicketsWithQueueCallState(
       calledTicketNumber: entry.ticketNumber,
       ...(estimatedWaitMinutes !== undefined ? { estimatedWaitMinutes } : {}),
       ...(peopleAheadCount !== undefined ? { peopleAheadCount } : {}),
+      ...(estimatedBoardingClock
+        ? {
+            estimatedBoardingClock,
+            estimatedBoardingTime: estimatedBoardingClock,
+          }
+        : {}),
     };
   });
 }
@@ -2078,26 +2104,17 @@ export async function updateAccountTicketAction(input: {
     });
 
     if (!existingEntry) {
+      const visitMode = await resolveEffectiveRideVisitMode(attrId);
+      const batchCapacity = Math.max(1, visitMode.activeBatchCapacity || 10);
       updatedRow = await prisma.$transaction(async (tx) => {
-        const cfg = await tx.rideOperationalConfig.upsert({
-          where: { id: stationId },
-          create: {
-            id: stationId,
-            displayName: stationMeta.displayName,
-            operationalStatus: "BUKA",
-            activeBatchCode: `${stationMeta.batchPrefix}-012`,
-            nextBatchSeq: 14,
-          },
-          update: {
-            nextBatchSeq: { increment: 1 },
-          },
+        const allocated = await allocateNextQueueTicketNumber(tx, {
+          stationId,
+          partySize: joinPartySize,
+          batchCapacity,
+          now,
         });
-        const assignedSeq = Math.max(1, cfg.nextBatchSeq - 1);
-        const ticketNo = `${stationMeta.batchPrefix}-${String(assignedSeq).padStart(3, "0")}`;
-        const batchLabel =
-          attrId === "wall-climbing"
-            ? `Slot ${String(assignedSeq).padStart(3, "0")}`
-            : `Batch ${String(assignedSeq).padStart(3, "0")}`;
+        const ticketNo = allocated.ticketNumber;
+        const batchLabel = allocated.batchCode;
 
         await tx.workerQueueEntry.create({
           data: {

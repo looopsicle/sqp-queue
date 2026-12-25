@@ -219,6 +219,10 @@ export interface WorkerOcrResponse {
   adultCount?: number;
   childCount?: number;
   totalQuantity?: number;
+  rollGliderCount?: number;
+  ropeCourseCount?: number;
+  bundlingDetected?: boolean;
+  ignoredItems?: string[];
   totalAmount?: string;
   confidence: number;
   rawText?: string;

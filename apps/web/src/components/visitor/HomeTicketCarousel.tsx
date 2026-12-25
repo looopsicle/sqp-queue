@@ -277,7 +277,7 @@ export function HomeTicketCarousel({
                 src="/assets/visitor/ticket-scallop.svg"
                 alt=""
                 aria-hidden="true"
-                className="w-full h-[14px] block select-none pointer-events-none shrink-0"
+                className="w-full h-[14px] -mt-[1px] block select-none pointer-events-none shrink-0"
               />
             </div>
           );

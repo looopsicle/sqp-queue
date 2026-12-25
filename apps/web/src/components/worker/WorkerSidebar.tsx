@@ -11,6 +11,8 @@ interface WorkerSidebarProps {
   canIssueQr: boolean;
   activeTab: WorkerNavTab;
   shiftWarningLabel?: string | null;
+  mobileDrawerOpen?: boolean;
+  onChangeMobileDrawerOpen?: (open: boolean) => void;
   onSelectTab: (tab: WorkerNavTab) => void;
   onRequestSwitchRide: () => void;
   onRequestLogout: () => void;
@@ -63,12 +65,19 @@ export function WorkerSidebar({
   canIssueQr,
   activeTab,
   shiftWarningLabel,
+  mobileDrawerOpen,
+  onChangeMobileDrawerOpen,
   onSelectTab,
   onRequestSwitchRide,
   onRequestLogout,
 }: WorkerSidebarProps) {
   const meta = getWorkerAttractionMeta(staff.assignedAttractionId);
-  const [drawerOpen, setDrawerOpen] = useState(false);
+  const [internalDrawerOpen, setInternalDrawerOpen] = useState(false);
+  const drawerOpen = mobileDrawerOpen ?? internalDrawerOpen;
+  const setDrawerOpen = (open: boolean) => {
+    setInternalDrawerOpen(open);
+    onChangeMobileDrawerOpen?.(open);
+  };
   const drawerRef = useRef<HTMLDialogElement | null>(null);
   const drawerSheetRef = useRef<HTMLElement | null>(null);
 
@@ -97,77 +106,41 @@ export function WorkerSidebar({
         { id: "riwayat", label: "Riwayat", shortLabel: "Riwayat" },
       ];
 
-  const rideShortTag =
-    staff.assignedAttractionId === "adventure-ropes"
-      ? "ROP"
-      : staff.assignedAttractionId === "wall-climbing"
-        ? "CLM"
-        : "EXP";
-
   return (
     <>
-      {/* Mobile Left Vertical Side Rail (< md) */}
-      <aside
-        aria-label="Navigasi samping petugas"
-        className="md:hidden sticky top-0 h-dvh w-[68px] shrink-0 bg-[#4D8B45] text-white flex flex-col items-center justify-between py-3 px-1.5 shadow-md z-30"
+      {/* Mobile Bottom Navigation Bar (< md) — frees 100% phone width */}
+      <nav
+        aria-label="Navigasi utama petugas"
+        className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#4D8B45] text-white border-t border-[#38624B] shadow-[0_-4px_18px_rgba(24,63,42,0.18)] px-1.5 pt-1.5 pb-[max(0.4rem,env(safe-area-inset-bottom))]"
       >
-        <div className="w-full flex flex-col items-center gap-2.5">
-          <button
-            type="button"
-            onClick={() => setDrawerOpen(true)}
-            aria-label="Buka menu petugas dan ganti wahana"
-            aria-expanded={drawerOpen}
-            aria-controls="worker-mobile-drawer"
-            className="w-11 h-11 rounded-2xl bg-white/15 hover:bg-white/25 flex flex-col items-center justify-center leading-none cursor-pointer"
-          >
-            <span className="text-[10px] font-extrabold text-[#F2C94C]">
-              {rideShortTag}
-            </span>
-            <span className="text-[9px] font-bold text-white/90 mt-0.5">
-              ⇄
-            </span>
-          </button>
-
-          <div className="w-9 h-px bg-[#38624B]" />
-
-          <nav
-            aria-label="Menu utama petugas"
-            className="w-full flex flex-col items-center gap-1.5"
-          >
-            {navItems.map((item) => {
-              const isActive = activeTab === item.id;
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={() => onSelectTab(item.id)}
-                  aria-current={isActive ? "page" : undefined}
-                  className={`w-full py-2 px-1 rounded-xl flex flex-col items-center gap-1 text-[9.5px] leading-tight transition-colors cursor-pointer ${
-                    isActive
-                      ? "bg-[#A8C943] text-[#183F2A] font-extrabold shadow-xs"
-                      : "text-white/90 font-semibold hover:bg-[#38624B]"
-                  }`}
-                >
-                  <RailIcon id={item.id} />
-                  <span className="truncate max-w-full">{item.shortLabel}</span>
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => setDrawerOpen(true)}
-          aria-label="Menu akun dan keluar"
-          className="w-11 h-11 rounded-xl bg-[#38624B] hover:bg-[#2c4f3c] flex flex-col items-center justify-center gap-0.5 cursor-pointer"
+        <div
+          className={`grid gap-1 ${
+            navItems.length === 5 ? "grid-cols-5" : "grid-cols-4"
+          }`}
         >
-          <svg aria-hidden="true" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth={2} className="h-5 w-5">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
-          </svg>
-          <span className="text-[8.5px] font-bold">Menu</span>
-        </button>
-      </aside>
+          {navItems.map((item) => {
+            const isActive = activeTab === item.id;
+            return (
+              <button
+                key={item.id}
+                type="button"
+                onClick={() => onSelectTab(item.id)}
+                aria-current={isActive ? "page" : undefined}
+                className={`min-h-[52px] rounded-xl px-1 py-1.5 flex flex-col items-center justify-center gap-1 text-[11px] leading-none transition-colors cursor-pointer ${
+                  isActive
+                    ? "bg-[#A8C943] text-[#183F2A] font-extrabold shadow-xs"
+                    : "text-white/95 font-semibold hover:bg-[#38624B]"
+                }`}
+              >
+                <span className="scale-110">
+                  <RailIcon id={item.id} />
+                </span>
+                <span className="truncate max-w-full">{item.shortLabel}</span>
+              </button>
+            );
+          })}
+        </div>
+      </nav>
 
       {/* Mobile Slide-Over Drawer (Native Modal <dialog>) */}
       <dialog

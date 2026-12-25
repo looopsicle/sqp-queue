@@ -28,6 +28,7 @@ export interface SubCourseQueueState {
   calledTicketNumber?: string;
   peopleAheadCount?: number;
   estimatedWaitMinutes?: number;
+  estimatedBoardingClock?: string;
 }
 
 export interface AttractionRequirement {
@@ -105,6 +106,9 @@ export interface VisitorTicket {
   adultCount?: number;
   childCount?: number;
   totalParticipants?: number;
+  rollGliderCount?: number;
+  ropeCourseCount?: number;
+  estimatedBoardingClock?: string;
   ropesScope?: RopesTicketScope;
   subQueues?: Record<AdventureRopesSubId, SubCourseQueueState>;
 }

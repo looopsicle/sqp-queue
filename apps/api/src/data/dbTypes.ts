@@ -30,6 +30,7 @@ export interface SubCourseQueueState {
   calledTicketNumber?: string | undefined;
   peopleAheadCount?: number | undefined;
   estimatedWaitMinutes?: number | undefined;
+  estimatedBoardingClock?: string | undefined;
 }
 
 export interface VisitorTicket {
@@ -68,6 +69,9 @@ export interface VisitorTicket {
   adultCount?: number | undefined;
   childCount?: number | undefined;
   totalParticipants?: number | undefined;
+  rollGliderCount?: number | undefined;
+  ropeCourseCount?: number | undefined;
+  estimatedBoardingClock?: string | undefined;
   ropesScope?: RopesTicketScope | undefined;
   subQueues?: Record<AdventureRopesSubId, SubCourseQueueState> | undefined;
 }
@@ -257,6 +261,10 @@ export interface WorkerOcrResult {
   adultCount?: number | undefined;
   childCount?: number | undefined;
   totalQuantity?: number | undefined;
+  rollGliderCount?: number | undefined;
+  ropeCourseCount?: number | undefined;
+  bundlingDetected?: boolean | undefined;
+  ignoredItems?: string[] | undefined;
   totalAmount?: string | undefined;
   confidence: number;
   rawText?: string | undefined;

@@ -11,6 +11,17 @@ interface WorkerQrListViewProps {
   onDownloadPng: (qr: WorkerQrTicketRecord) => void;
 }
 
+function formatWibTimeLabel(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "-";
+  return `${date.toLocaleTimeString("en-GB", {
+    timeZone: "Asia/Jakarta",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  })} WIB`;
+}
+
 /**
  * List of generated Worker QR tickets persisted in the database with
  * live claim status, inspect, and PNG download actions.
@@ -84,6 +95,14 @@ export function WorkerQrListView({
                   {qr.claimedByUsername
                     ? ` • Diklaim oleh: ${qr.claimedByUsername}`
                     : " • Belum diklaim"}
+                </p>
+                <p className="text-[11.5px] text-[#617368]">
+                  Dibuat: <span className="font-semibold text-[#263A2F]">{formatWibTimeLabel(qr.createdAt)}</span>
+                  {qr.claimedAt && (
+                    <>
+                      {" "}· Diklaim: <span className="font-semibold text-[#263A2F]">{formatWibTimeLabel(qr.claimedAt)}</span>
+                    </>
+                  )}
                 </p>
               </div>
 

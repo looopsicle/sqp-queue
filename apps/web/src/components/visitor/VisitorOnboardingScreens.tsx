@@ -19,8 +19,8 @@ export function VisitorHaveTicketScreen({
   onExploreFirst: () => void;
 }) {
   return (
-    <div className="w-full min-h-screen md:min-h-[calc(100vh-4rem)] md:py-8 flex items-stretch md:items-center justify-center bg-white md:bg-[#F5F8F3]">
-      <section className="relative w-full max-w-[420px] min-h-screen md:min-h-[820px] flex flex-col justify-between overflow-hidden bg-white px-7 pt-6 pb-10 md:rounded-[34px] md:shadow-[0_18px_48px_rgba(38,59,41,0.14)] md:border md:border-[#E5ECE0]">
+    <div className="fixed inset-0 z-40 overflow-hidden overscroll-none touch-manipulation md:static md:inset-auto md:z-auto md:overflow-visible md:min-h-[calc(100vh-4rem)] md:py-8 flex items-stretch md:items-center justify-center bg-white md:bg-[#F5F8F3]">
+      <section className="relative w-full max-w-[420px] h-full md:h-auto md:min-h-[820px] flex flex-col justify-between overflow-hidden bg-white px-7 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.75rem,env(safe-area-inset-bottom))] md:pt-6 md:pb-10 md:rounded-[34px] md:shadow-[0_18px_48px_rgba(38,59,41,0.14)] md:border md:border-[#E5ECE0]">
         {/* Top bar */}
         <div className="flex items-center justify-end">
           <VisitorLangToggle lang={lang} onChange={onLangChange} />
@@ -40,7 +40,7 @@ export function VisitorHaveTicketScreen({
           </div>
 
           {/* Park Meadow + Alpaca & Turtle Artwork */}
-          <div className="relative w-full max-w-[330px] h-[250px] flex items-end justify-center mt-2">
+          <div className="relative w-full max-w-[330px] h-[200px] md:h-[250px] flex items-end justify-center mt-2">
             {/* Subtle Decorative Stars & Dots (Figma 256:4238..427:1011) */}
             <svg
               aria-hidden="true"

@@ -98,6 +98,7 @@ export default function WorkerPortalPage() {
     null
   );
   const [showSwitchRideModal, setShowSwitchRideModal] = useState(false);
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [switchRideTarget, setSwitchRideTarget] =
     useState<AttractionId>("sqp-express");
   const [switchRideNote, setSwitchRideNote] = useState("");
@@ -570,6 +571,14 @@ export default function WorkerPortalPage() {
     );
     setAdultCount(Math.max(1, boundedAdults));
     setChildCount(boundedChildren);
+    if (
+      config.staff.assignedAttractionId === "adventure-ropes" &&
+      (ocr.rollGliderCount !== undefined || ocr.ropeCourseCount !== undefined)
+    ) {
+      setRopesActivityScope(
+        (ocr.ropeCourseCount ?? 0) > 0 ? "all-three" : "roll-glider-only"
+      );
+    }
     setFormError(null);
     setBuatTiketSubView("manual");
     showToast(`Data struk #${ocr.orderNumber} berhasil dimuat ke formulir.`);
@@ -933,12 +942,14 @@ export default function WorkerPortalPage() {
       : null;
 
   return (
-    <div className="min-h-dvh flex flex-row bg-[#F7F9F6] text-[#183F2A]">
+    <div className="min-h-dvh flex flex-col md:flex-row bg-[#F7F9F6] text-[#183F2A]">
       <WorkerSidebar
         staff={config.staff}
         canIssueQr={config.canIssueQr}
         activeTab={activeTab}
         shiftWarningLabel={shiftWarnLabel}
+        mobileDrawerOpen={mobileMenuOpen}
+        onChangeMobileDrawerOpen={setMobileMenuOpen}
         onSelectTab={handleSelectTab}
         onRequestSwitchRide={() => {
           setSwitchRideTarget(
@@ -959,22 +970,21 @@ export default function WorkerPortalPage() {
           pemeriksaanSubView={pemeriksaanSubView}
           operationalStatus={queueSnapshot.operationalStatus}
           onNavigateBack={handleTopBarBack}
+          onOpenMobileMenu={() => setMobileMenuOpen(true)}
         />
 
         {isShiftWarnUrgent && shiftWarn && (
           <div
             role="alert"
-            className="mx-3.5 md:mx-7 mt-3 rounded-xl border border-[#F2C94C] bg-[#FEF6E0] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#7A5200]"
+            className="mx-4 md:mx-7 mt-3 rounded-xl border border-[#F2C94C] bg-[#FEF6E0] px-4 py-2.5 flex flex-wrap items-center justify-between gap-2 text-xs text-[#7A5200]"
           >
             <span className="font-bold">
               ⏱ Sesi shift akan berakhir otomatis dalam{" "}
               {Math.max(1, Math.ceil((shiftWarn.secondsRemaining ?? 60) / 60))}{" "}
               menit (
-              {shiftWarn.reason === "IDLE"
-                ? "idle timeout"
-                : shiftWarn.reason === "PARK_CLOSE"
-                  ? "jam tutup taman"
-                  : `batas shift ${shiftWarn.nextCutoffLabelWib ?? ""}`}
+              {shiftWarn.reason === "PARK_CLOSE"
+                ? "jam tutup taman"
+                : `batas shift ${shiftWarn.nextCutoffLabelWib ?? ""}`}
               ).
             </span>
             <button
@@ -994,7 +1004,7 @@ export default function WorkerPortalPage() {
           <div
             role="status"
             aria-live="polite"
-            className={`fixed bottom-5 right-5 z-50 px-4 py-3 rounded-2xl shadow-xl text-[13px] font-bold max-w-sm flex items-center gap-2.5 ${
+            className={`fixed bottom-24 md:bottom-5 left-4 right-4 sm:left-auto sm:right-5 z-50 px-4 py-3 rounded-2xl shadow-xl text-[13px] font-bold max-w-sm flex items-center gap-2.5 ${
               toast.startsWith("✓")
                 ? "bg-[#166534] text-white border-2 border-[#A8C943]"
                 : "bg-[#183F2A] text-white border-2 border-[#A8C943]"
@@ -1020,7 +1030,7 @@ export default function WorkerPortalPage() {
           </div>
         )}
 
-        <main className="p-3.5 md:p-7 max-w-6xl w-full space-y-4 md:space-y-5 min-w-0">
+        <main className="px-4 pt-4 pb-24 md:p-7 max-w-6xl w-full space-y-4 md:space-y-5 min-w-0">
           {activeTab === "beranda" && (
             <WorkerBerandaView
               config={config}

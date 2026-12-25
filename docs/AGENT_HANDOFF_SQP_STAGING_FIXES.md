@@ -1,5 +1,7 @@
 # Agent Handoff — Branch `SQP-STAGING-FIXES`
 
+> **Latest Handoff & Changelog (2026-12-25):** See [AGENT_HANDOFF_SQP_VPS_AND_DEMO_2026_12_25.md](./AGENT_HANDOFF_SQP_VPS_AND_DEMO_2026_12_25.md) for the live SumoPod VPS (`https://sqp.pradita.site`), OpenRouter `qwen/qwen3.7-flash` OCR setup, rate-limit fix, mobile UI polish, and Tuesday demo checklist.
+
 Written 2026-12-22 for the next Antigravity agent (user is moving to a new machine). Read this file, then `AGENTS.md` (project guardrails), then `docs/PENDING_PLAN_BATCHING_OCR_TICKET_TIMESTAMP.md`.
 
 ## 1. Hard Rules (from `AGENTS.md` + user)

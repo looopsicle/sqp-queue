@@ -722,27 +722,43 @@ export default function AttractionOperationsPage() {
                 >
                   Jenis kendala
                 </label>
-                <select
-                  id="admin-issue-type"
-                  name="incidentType"
-                  value={issueType}
-                  onChange={(e) => setIssueType(e.target.value)}
-                  required
-                  className="mt-1.5 w-full rounded-xl border border-[#DCE4D8] px-4 py-2.5"
-                >
-                  <option value="">Pilih kendala</option>
-                  <option value="Tiket tidak ditemukan">
-                    Tiket tidak ditemukan
-                  </option>
-                  <option value="Data tiket tidak sesuai">
-                    Data tiket tidak sesuai
-                  </option>
-                  <option value="Masalah antrean">Masalah antrean</option>
-                  <option value="Kendala operasional aktivitas">
-                    Kendala operasional aktivitas
-                  </option>
-                  <option value="Lainnya">Lainnya</option>
-                </select>
+                <div className="relative mt-1.5">
+                  <select
+                    id="admin-issue-type"
+                    name="incidentType"
+                    value={issueType}
+                    onChange={(e) => setIssueType(e.target.value)}
+                    required
+                    className="w-full appearance-none rounded-xl border border-[#DCE4D8] bg-white py-2.5 pl-4 pr-11 focus:border-[#4D8B45] focus:outline-none"
+                  >
+                    <option value="">Pilih kendala</option>
+                    <option value="Tiket tidak ditemukan">
+                      Tiket tidak ditemukan
+                    </option>
+                    <option value="Data tiket tidak sesuai">
+                      Data tiket tidak sesuai
+                    </option>
+                    <option value="Masalah antrean">Masalah antrean</option>
+                    <option value="Kendala operasional aktivitas">
+                      Kendala operasional aktivitas
+                    </option>
+                    <option value="Lainnya">Lainnya</option>
+                  </select>
+                  <svg
+                    aria-hidden="true"
+                    viewBox="0 0 20 20"
+                    fill="none"
+                    className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#4D5E52]"
+                  >
+                    <path
+                      d="M5 7.5L10 12.5L15 7.5"
+                      stroke="currentColor"
+                      strokeWidth="1.8"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                </div>
               </div>
               <div>
                 <label
@@ -964,21 +980,37 @@ export default function AttractionOperationsPage() {
                   >
                     Alasan Perubahan
                   </label>
-                  <select
-                    id="admin-edit-reason"
-                    name="reasonCategory"
-                    value={editReason}
-                    onChange={(e) => setEditReason(e.target.value)}
-                    className="mt-1 w-full rounded-xl border border-[#DCE4D8] bg-white px-3 py-2"
-                  >
-                    <option value="koreksi_jumlah_peserta">
-                      Koreksi jumlah peserta
-                    </option>
-                    <option value="permintaan_pengunjung">
-                      Permintaan pengunjung
-                    </option>
-                    <option value="koreksi_admin">Koreksi supervisor</option>
-                  </select>
+                  <div className="relative mt-1">
+                    <select
+                      id="admin-edit-reason"
+                      name="reasonCategory"
+                      value={editReason}
+                      onChange={(e) => setEditReason(e.target.value)}
+                      className="w-full appearance-none rounded-xl border border-[#DCE4D8] bg-white py-2 pl-3 pr-10 focus:border-[#4D8B45] focus:outline-none"
+                    >
+                      <option value="koreksi_jumlah_peserta">
+                        Koreksi jumlah peserta
+                      </option>
+                      <option value="permintaan_pengunjung">
+                        Permintaan pengunjung
+                      </option>
+                      <option value="koreksi_admin">Koreksi supervisor</option>
+                    </select>
+                    <svg
+                      aria-hidden="true"
+                      viewBox="0 0 20 20"
+                      fill="none"
+                      className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-[#4D5E52]"
+                    >
+                      <path
+                        d="M5 7.5L10 12.5L15 7.5"
+                        stroke="currentColor"
+                        strokeWidth="1.8"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </div>
                 </div>
                 <div>
                   <label

@@ -13,9 +13,12 @@ import {
   ROPES_SUB_ACTIVITIES,
   STATION_QUEUE_META,
   computeEligibleRopesCourses,
+  formatQueueCodeFromBatch,
   formatShortUsedDateWib,
   formatTimeColonWib,
   getStationQueryFilterIds,
+  getWibDateKey,
+  parseBatchTicketNumber,
   parseStationQueueId,
   toRopesStationQueueId,
 } from "./workerRules.js";
@@ -101,10 +104,128 @@ export function compareActiveQueueEntries(
   }
   const createdDiff = a.createdAt.getTime() - b.createdAt.getTime();
   if (createdDiff !== 0) return createdDiff;
-  const seqDiff =
-    parseQueueTicketSeq(a.ticketNumber) - parseQueueTicketSeq(b.ticketNumber);
-  if (seqDiff !== 0) return seqDiff;
+  const aBatch = parseBatchTicketNumber(a.ticketNumber);
+  const bBatch = parseBatchTicketNumber(b.ticketNumber);
+  if (aBatch && bBatch) {
+    if (aBatch.batch !== bBatch.batch) return aBatch.batch - bBatch.batch;
+    if (aBatch.seq !== bBatch.seq) return aBatch.seq - bBatch.seq;
+  } else {
+    const seqDiff =
+      parseQueueTicketSeq(a.ticketNumber) - parseQueueTicketSeq(b.ticketNumber);
+    if (seqDiff !== 0) return seqDiff;
+  }
   return a.id.localeCompare(b.id);
+}
+
+export interface DailyStationBatchState {
+  dateKey: string; // "YYYY-MM-DD" in WIB
+  currentBatch: number; // starts at 1 every new WIB day
+  batchSeatsUsed: number;
+  batchSeq: number; // resets to 0 on new day and new batch (SQP Express)
+}
+
+function parseDailyBatchState(
+  raw: string | null | undefined
+): DailyStationBatchState | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw) as Partial<DailyStationBatchState>;
+    if (
+      typeof parsed.dateKey === "string" &&
+      typeof parsed.currentBatch === "number" &&
+      typeof parsed.batchSeatsUsed === "number" &&
+      typeof parsed.batchSeq === "number"
+    ) {
+      return {
+        dateKey: parsed.dateKey,
+        currentBatch: Math.max(1, Math.floor(parsed.currentBatch)),
+        batchSeatsUsed: Math.max(0, Math.floor(parsed.batchSeatsUsed)),
+        batchSeq: Math.max(0, Math.floor(parsed.batchSeq)),
+      };
+    }
+    return null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Allocates the next daily queue ticket number atomically inside a Prisma transaction:
+ * - SQP Express ("sqp-express"): strict FIFO B{batch}N{seq}, resetting to B1N01 daily (WIB).
+ *   If partySize does not fit remaining seats in currentBatch, closes the batch and opens B{n+1}N01.
+ * - Adventure Ropes (KR/RC/RG) & Wall Climbing (A): simple {prefix}-{001}, resetting daily (WIB).
+ */
+export async function allocateNextQueueTicketNumber(
+  tx: Parameters<Parameters<typeof prisma.$transaction>[0]>[0],
+  input: {
+    stationId: QueueStationId;
+    partySize: number;
+    batchCapacity: number;
+    now?: Date | undefined;
+  }
+): Promise<{ ticketNumber: string; batchCode: string }> {
+  const now = input.now ?? new Date();
+  const todayKey = getWibDateKey(now);
+  const stateKey = `__batch-state__:${input.stationId}`;
+  const stationMeta = parseStationQueueId(input.stationId);
+  const safePartySize = Math.max(1, Math.floor(input.partySize || 1));
+  const safeCapacity = Math.max(1, Math.floor(input.batchCapacity || 1));
+
+  const stateRow = await tx.rideOperationalConfig.findUnique({
+    where: { id: stateKey },
+  });
+  let state = parseDailyBatchState(stateRow?.activeBatchCode);
+
+  if (!state || state.dateKey !== todayKey) {
+    state = {
+      dateKey: todayKey,
+      currentBatch: 1,
+      batchSeatsUsed: 0,
+      batchSeq: 0,
+    };
+  }
+
+  let ticketNumber: string;
+  let batchCode: string;
+
+  if (input.stationId === "sqp-express") {
+    if (state.batchSeq > 0 && state.batchSeatsUsed + safePartySize > safeCapacity) {
+      state = {
+        dateKey: todayKey,
+        currentBatch: state.currentBatch + 1,
+        batchSeatsUsed: 0,
+        batchSeq: 0,
+      };
+    }
+    state.batchSeq += 1;
+    state.batchSeatsUsed += safePartySize;
+    ticketNumber = formatQueueCodeFromBatch(state.currentBatch, state.batchSeq);
+    batchCode = `Batch ${state.currentBatch}`;
+  } else {
+    state.batchSeq += 1;
+    state.batchSeatsUsed += safePartySize;
+    const seqStr = String(state.batchSeq).padStart(3, "0");
+    ticketNumber = `${stationMeta.batchPrefix}-${seqStr}`;
+    batchCode =
+      input.stationId === "wall-climbing" ? `Slot ${seqStr}` : `Batch ${seqStr}`;
+  }
+
+  await tx.rideOperationalConfig.upsert({
+    where: { id: stateKey },
+    create: {
+      id: stateKey,
+      displayName: `Batch State (${input.stationId})`,
+      operationalStatus: "BUKA",
+      activeBatchCode: JSON.stringify(state),
+      nextBatchSeq: state.batchSeq + 1,
+    },
+    update: {
+      activeBatchCode: JSON.stringify(state),
+      nextBatchSeq: state.batchSeq + 1,
+    },
+  });
+
+  return { ticketNumber, batchCode };
 }
 
 export interface RopesStationSummary {
@@ -344,8 +465,10 @@ export async function getRideQueueSnapshot(
     const nextQueuedRow = activeRows.find((r) => r.status === "QUEUED");
     const waitingCount = activeRows.filter((r) => r.status === "QUEUED").length;
     const prefix = RIDE_METADATA[attractionId].batchPrefix;
+    const fallbackCode =
+      attractionId === "sqp-express" ? "B1N01" : `${prefix}-001`;
     const activeBatchCode =
-      calledRow?.ticketNumber || config?.activeBatchCode || `${prefix}-012`;
+      calledRow?.ticketNumber || config?.activeBatchCode || fallbackCode;
     const nextBatchCode = nextQueuedRow?.ticketNumber || "-";
 
     return {
@@ -383,7 +506,7 @@ export async function getRideQueueSnapshot(
       label: stMeta.shortLabel,
       prefix: stMeta.batchPrefix,
       activeBatchCode:
-        calledRow?.ticketNumber || stCfg?.activeBatchCode || `${stMeta.batchPrefix}-012`,
+        calledRow?.ticketNumber || stCfg?.activeBatchCode || `${stMeta.batchPrefix}-001`,
       nextBatchCode: nextQueuedRow?.ticketNumber || "-",
       waitingBatchCount: sorted.filter((r) => r.status === "QUEUED").length,
       calledCount: sorted.filter((r) => r.status === "CALLED").length,

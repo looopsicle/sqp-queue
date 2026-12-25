@@ -32,6 +32,28 @@ interface WorkerMonitoringViewProps {
   onToggleAdventureRopesRain: (isRaining: boolean) => Promise<void>;
 }
 
+function formatWibClock(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "-";
+  return `${date.toLocaleTimeString("en-GB", {
+    timeZone: "Asia/Jakarta",
+    hour: "2-digit",
+    minute: "2-digit",
+    hour12: false,
+  })} WIB`;
+}
+
+function formatElapsedId(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return "";
+  const diffMin = Math.floor((Date.now() - date.getTime()) / 60_000);
+  if (diffMin < 1) return "< 1 mnt lalu";
+  if (diffMin < 60) return `${diffMin} mnt lalu`;
+  const hours = Math.floor(diffMin / 60);
+  const mins = diffMin % 60;
+  return mins > 0 ? `${hours} jam ${mins} mnt lalu` : `${hours} jam lalu`;
+}
+
 /**
  * Monitoring Antrean view (Figma 193:3974 / 193:4239 / 193:4504) with
  * live BUKA/JEDA/TUTUP confirmations (193:4890/4899/4908) and system batch advance demo trigger.
@@ -354,30 +376,47 @@ export function WorkerMonitoringView({
               Belum ada peserta aktif di antrean saat ini.
             </div>
           ) : (
-            <div className="overflow-x-auto">
+            <div
+              tabIndex={0}
+              role="region"
+              aria-label={`Daftar antrean ${config.rideDisplayName}`}
+              className="overflow-x-auto"
+            >
               <table className="w-full text-left border-collapse">
                 <thead>
                   <tr className="bg-[#F7F9F6] border-y border-[#DFE8DD] text-[12.5px] font-bold text-[#617368]">
-                    <th className="py-3 px-3">No.</th>
-                    <th className="py-3 px-3">Peserta</th>
-                    <th className="py-3 px-3">Giliran</th>
-                    <th className="py-3 px-3 text-right">Status</th>
+                    <th scope="col" className="py-3 px-3">No.</th>
+                    <th scope="col" className="py-3 px-3">Peserta</th>
+                    <th scope="col" className="py-3 px-3">Giliran</th>
+                    <th scope="col" className="py-3 px-3 whitespace-nowrap">Masuk Antrean</th>
+                    <th scope="col" className="py-3 px-3 text-right">Status</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#DFE8DD] text-[14px]">
                   {snapshot.entries.map((entry) => (
                     <tr key={entry.id}>
-                      <td className="py-3.5 px-3 font-extrabold text-[#183F2A]">
+                      <th scope="row" className="py-3.5 px-3 font-extrabold text-[#183F2A] whitespace-nowrap">
                         {entry.ticketNumber}
-                      </td>
+                      </th>
                       <td className="py-3.5 px-3 text-[#263A2F] font-semibold">
                         {entry.participantName}{" "}
                         <span className="text-[12px] font-normal text-[#617368]">
                           ({entry.partySize} org)
                         </span>
                       </td>
-                      <td className="py-3.5 px-3 text-[#617368]">
+                      <td className="py-3.5 px-3 text-[#617368] whitespace-nowrap">
                         {entry.batchCode}
+                      </td>
+                      <td className="py-3.5 px-3 whitespace-nowrap">
+                        <div className="text-[13px] font-semibold text-[#183F2A]">
+                          {formatWibClock(entry.createdAt)}
+                        </div>
+                        <div className="text-[11.5px] text-[#617368]">
+                          {formatElapsedId(entry.createdAt)}
+                          {entry.calledAt
+                            ? ` · Dipanggil ${formatWibClock(entry.calledAt).replace(" WIB", "")}`
+                            : ""}
+                        </div>
                       </td>
                       <td className="py-3.5 px-3 text-right">
                         <div className="inline-flex items-center justify-end gap-1.5">

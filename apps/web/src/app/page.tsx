@@ -42,7 +42,12 @@ import {
 } from "../components/visitor/VisitorOnboardingScreens";
 import { HomeTicketCarousel } from "../components/visitor/HomeTicketCarousel";
 import { AdventureRopesQueuesHub } from "../components/visitor/AdventureRopesQueuesHub";
-import { HIDE_ACCOUNT_DATA, isAttractionVisible } from "../lib/featureFlags";
+import {
+  HIDE_ACCOUNT_DATA,
+  HIDE_MOBILE_NAVBAR,
+  HIDE_NAVBAR_SCAN_QR,
+  isAttractionVisible,
+} from "../lib/featureFlags";
 import {
   BrowserNotifPermissionState,
   acquireQueueWakeLock,
@@ -2041,7 +2046,7 @@ export default function VisitorPortalApp() {
             const liveInQueue = summary?.waitingCount ?? 0;
             if (opStatus === "TUTUP") {
               return (
-                <div className="text-[#9B2C20] font-extrabold text-[14px]">
+                <div className="text-[#9B2C20] font-extrabold text-[15px] sm:text-[16px]">
                   {lang === "id"
                     ? "Wahana Tutup — Antrean Tidak Tersedia"
                     : "Attraction Closed — Queue Unavailable"}
@@ -2050,13 +2055,13 @@ export default function VisitorPortalApp() {
             }
             if (opStatus === "JEDA") {
               return (
-                <div className="flex items-center gap-3 text-[#263B29] font-bold text-[14px] flex-wrap justify-center">
+                <div className="flex items-center gap-3 text-[#263B29] font-extrabold text-[15px] sm:text-[16px] flex-wrap justify-center tabular-nums">
                   <span>
                     {lang === "id"
                       ? "Antrean Dijeda · Estimasi tertunda"
                       : "Queue Paused · Estimate on hold"}
                   </span>
-                  <span className="h-4 w-[1.5px] bg-[#263B29]/60" />
+                  <span className="h-4.5 w-[2px] bg-[#263B29]/45 rounded-full" />
                   <span>
                     {liveInQueue} {copy.detail.inQueue}
                   </span>
@@ -2064,11 +2069,11 @@ export default function VisitorPortalApp() {
               );
             }
             return (
-              <div className="flex items-center gap-3 text-[#263B29] font-bold text-[15px]">
+              <div className="flex items-center gap-3.5 text-[#263B29] font-extrabold text-[16.5px] sm:text-[18px] tabular-nums tracking-tight">
                 <span>
                   {liveWait} {copy.detail.minWait}
                 </span>
-                <span className="h-4 w-[1.5px] bg-[#263B29]/60" />
+                <span className="h-5 w-[2px] bg-[#263B29]/45 rounded-full" />
                 <span>
                   {liveInQueue} {copy.detail.inQueue}
                 </span>
@@ -2713,61 +2718,81 @@ export default function VisitorPortalApp() {
             </div>
           )}
 
-          {/* Perforated Green Ticket Card (Figma 62:15900 / 288:4254) */}
-          <div className="w-full max-w-[366px] mx-auto mt-4">
+          {/* Perforated Green Ticket Card (Unified opaque silhouette — zero mobile hairline seams) */}
+          <div className="w-full max-w-[366px] mx-auto mt-4 drop-shadow-[0_14px_26px_rgba(0,0,0,0.32)]">
             {isInQueue && (
-              <div className="bg-[#A8C943] rounded-t-[28px] pt-2.5 pb-6 text-center text-[#263B29] font-bold text-[13.5px] flex items-center justify-center gap-3 shadow-md px-3">
-                {(() => {
-                  const summary = rideStatusSummaries[tkt.attractionId];
-                  const liveInQueue = summary?.waitingCount ?? 0;
-                  const liveTicketWait = isCalledNow
-                    ? 0
-                    : liveTicketWaitScoped ??
-                      summary?.estimatedWaitMinutes ??
-                      0;
-                  if (opStatus === "TUTUP") {
+              <>
+                <div className="bg-[#A8C943] rounded-t-[28px] px-5 pt-4 pb-3.5 text-center text-[#1F3322] font-extrabold text-[15.5px] sm:text-[16.5px] flex items-center justify-center gap-3.5 tabular-nums tracking-tight">
+                  {(() => {
+                    const summary = rideStatusSummaries[tkt.attractionId];
+                    const liveInQueue = summary?.waitingCount ?? 0;
+                    const liveTicketWait = isCalledNow
+                      ? 0
+                      : liveTicketWaitScoped ??
+                        summary?.estimatedWaitMinutes ??
+                        0;
+                    if (opStatus === "TUTUP") {
+                      return (
+                        <span>
+                          {lang === "id"
+                            ? "Wahana Ditutup Oleh Petugas"
+                            : "Ride Closed by Operator"}
+                        </span>
+                      );
+                    }
+                    if (opStatus === "JEDA") {
+                      return (
+                        <span>
+                          {lang === "id"
+                            ? `Antrean Dijeda (${liveInQueue} menunggu)`
+                            : `Queue Paused (${liveInQueue} waiting)`}
+                        </span>
+                      );
+                    }
                     return (
-                      <span>
-                        {lang === "id"
-                          ? "Wahana Ditutup Oleh Petugas"
-                          : "Ride Closed by Operator"}
-                      </span>
+                      <>
+                        <span>
+                          {isCalledNow
+                            ? lang === "id"
+                              ? "Giliran Dipanggil!"
+                              : "Called Now!"
+                            : `${liveTicketWait} ${copy.detail.minWait}`}
+                        </span>
+                        <span className="h-4.5 w-[2px] bg-[#1F3322]/40 rounded-full" />
+                        <span>
+                          {liveInQueue} {copy.detail.inQueue}
+                        </span>
+                      </>
                     );
-                  }
-                  if (opStatus === "JEDA") {
-                    return (
-                      <span>
-                        {lang === "id"
-                          ? `Antrean Dijeda (${liveInQueue} menunggu)`
-                          : `Queue Paused (${liveInQueue} waiting)`}
-                      </span>
-                    );
-                  }
-                  return (
-                    <>
-                      <span>
-                        {isCalledNow
-                          ? lang === "id"
-                            ? "Giliran Dipanggil!"
-                            : "Called Now!"
-                          : `${liveTicketWait} ${copy.detail.minWait}`}
-                      </span>
-                      <span className="h-3.5 w-[1.5px] bg-[#263B29]/60" />
-                      <span>
-                        {liveInQueue} {copy.detail.inQueue}
-                      </span>
-                    </>
-                  );
-                })()}
-              </div>
+                  })()}
+                </div>
+
+                {/* Seamless Ticket Stub Transition (matching two-tone green gradient & subtle side notches) */}
+                <div
+                  aria-hidden="true"
+                  className="relative -my-[1px] h-4 flex items-center"
+                  style={{
+                    background:
+                      "linear-gradient(to bottom, #A8C943 0%, #A8C943 49%, #3E7837 50%, #4D8B45 55%, #4D8B45 100%)",
+                    WebkitMaskImage:
+                      "radial-gradient(circle at 0 50%, transparent 7px, black 7.5px), radial-gradient(circle at 100% 50%, transparent 7px, black 7.5px)",
+                    maskImage:
+                      "radial-gradient(circle at 0 50%, transparent 7px, black 7.5px), radial-gradient(circle at 100% 50%, transparent 7px, black 7.5px)",
+                    WebkitMaskComposite: "source-in",
+                    maskComposite: "intersect",
+                  }}
+                />
+              </>
             )}
 
-            <div
-              className={`relative ${
-                isInQueue ? "-mt-3.5" : ""
-              } drop-shadow-[0_14px_24px_rgba(0,0,0,0.28)]`}
-            >
-              <div className="bg-[#4D8B45]/95 backdrop-blur-sm text-white rounded-t-[28px] px-7 pt-6 pb-4">
+            <div className="relative">
+              <div
+                className={`bg-[#4D8B45] text-white px-7 ${
+                  isInQueue
+                    ? "pt-4 pb-5"
+                    : "rounded-t-[28px] pt-6 pb-4"
+                }`}
+              >
                 {isUsed ? (
                   <div>
                     <div className="text-center pt-1">
@@ -2911,65 +2936,71 @@ export default function VisitorPortalApp() {
                   </div>
                 ) : (
                   <div>
-                    <div className="text-center pt-1">
+                    <div className="text-center">
                       <p className="font-semibold text-[21px] text-white">
                         {copy.queue.yourPosition}
                       </p>
-                      <p className="font-extrabold text-[44px] text-[#F2C94C] leading-tight mt-1">
+                      <p className="font-extrabold text-[48px] text-[#F2C94C] tracking-wide leading-tight mt-0.5">
                         {displayPosition}
                       </p>
                     </div>
 
-                    <div className="mt-4 text-left">
-                      <p className="font-semibold text-[15px] text-white">
+                    <div className="mt-5 text-left">
+                      <p className="font-semibold text-[15.5px] text-white">
                         {copy.queue.estimatedBoarding}
                       </p>
-                      <p className="font-extrabold text-[26px] text-[#F2C94C] leading-tight mt-0.5">
-                        {opStatus === "JEDA"
-                          ? lang === "id"
-                            ? "Dijeda"
-                            : "Paused"
-                          : opStatus === "TUTUP"
-                            ? lang === "id"
-                              ? "Tutup"
-                              : "Closed"
-                            : isCalledNow
-                              ? lang === "id"
-                                ? "Sekarang (Dipanggil)"
-                                : "Now (Called)"
-                              : `~${
-                                  liveTicketWaitScoped ??
-                                  rideStatusSummaries[tkt.attractionId]
-                                    ?.estimatedWaitMinutes ??
-                                  0
-                                } ${lang === "id" ? "menit" : "min"}`}
+                      <p className="font-extrabold text-[28px] text-[#F2C94C] leading-tight mt-0.5">
+                        {(() => {
+                          if (opStatus === "JEDA") {
+                            return lang === "id" ? "Dijeda" : "Paused";
+                          }
+                          if (opStatus === "TUTUP") {
+                            return lang === "id" ? "Tutup" : "Closed";
+                          }
+                          if (isCalledNow) {
+                            return lang === "id" ? "Sekarang!" : "Now!";
+                          }
+                          const clock =
+                            activeSubQueue?.estimatedBoardingClock ??
+                            tkt.estimatedBoardingClock;
+                          if (clock) return clock;
+                          const waitMin =
+                            liveTicketWaitScoped ??
+                            rideStatusSummaries[tkt.attractionId]
+                              ?.estimatedWaitMinutes;
+                          if (typeof waitMin === "number" && Number.isFinite(waitMin)) {
+                            const eta = new Date(Date.now() + Math.max(0, waitMin) * 60_000);
+                            return eta.toLocaleTimeString("en-GB", {
+                              timeZone: "Asia/Jakarta",
+                              hour: "2-digit",
+                              minute: "2-digit",
+                              hour12: false,
+                            });
+                          }
+                          return tkt.estimatedBoardingTime || "—";
+                        })()}
                       </p>
-                      <p className="text-[12.5px] text-white/85 mt-1">
+                      <p className="text-[13px] text-white/90 mt-1.5">
                         {copy.queue.arriveEarly}
                       </p>
                     </div>
 
-                    <div className="mt-5 text-left">
-                      <p className="font-bold text-[20px] text-white leading-tight">
-                        {tkt.holderName || holderDisplayName}
-                      </p>
-                      <div className="mt-1.5 flex items-center justify-between gap-2 italic text-[13.5px] text-white/95">
-                        <span>{tkt.membersLabel}</span>
-                        <span>{copy.queue.joinedAt(tkt.joinedQueueAt)}</span>
-                      </div>
+                    <div className="mt-6 flex items-center justify-between gap-2 italic text-[14px] text-white/95">
+                      <span>{tkt.membersLabel}</span>
+                      <span>{copy.queue.joinedAt(tkt.joinedQueueAt)}</span>
                     </div>
 
-                    <p className="mt-5 text-center text-[#F2C94C] text-[13px] font-medium">
+                    <p className="mt-6 text-center text-[#F2C94C] text-[13.5px] font-medium">
                       {copy.queue.redeemBeforeBoarding}
                     </p>
                   </div>
                 )}
               </div>
 
-              {/* Perforation Row with True Transparent Semicircular Side Cutouts (no text inside masked strip) */}
+              {/* Perforation Row with True Transparent Semicircular Side Cutouts (adjacent-element mask, opaque fill, -my-[1px] eliminates mobile hairline seams) */}
               <div
                 aria-hidden="true"
-                className="relative h-6 bg-[#4D8B45]/95 backdrop-blur-sm flex items-center px-5"
+                className="relative -my-[1px] h-7 bg-[#4D8B45] flex items-center px-6"
                 style={{
                   WebkitMaskImage:
                     "radial-gradient(circle at 0 50%, transparent 12px, black 12.5px), radial-gradient(circle at 100% 50%, transparent 12px, black 12.5px)",
@@ -2979,11 +3010,11 @@ export default function VisitorPortalApp() {
                   maskComposite: "intersect",
                 }}
               >
-                <div className="w-full border-t-2 border-dashed border-white/85" />
+                <div className="w-full border-t-2 border-dashed border-white/75" />
               </div>
 
               {/* Lower Action Section */}
-              <div className="bg-[#4D8B45]/95 backdrop-blur-sm text-white rounded-b-[28px] px-7 pt-4 pb-7 flex flex-col items-center">
+              <div className="bg-[#4D8B45] text-white rounded-b-[28px] px-7 pt-4 pb-7 flex flex-col items-center">
                 {isUsed ? (
                   <div className="w-full max-w-[260px] h-[64px] bg-white text-[#4D8B45] font-extrabold text-[24px] rounded-[22px] shadow-sm flex items-center justify-center">
                     {copy.queue.confirmedBadge}
@@ -3068,6 +3099,21 @@ export default function VisitorPortalApp() {
 
     return (
       <div className="w-full px-5 md:px-8 pt-6 pb-28 md:pb-10 max-w-xl md:max-w-3xl mx-auto bg-white md:my-7 md:rounded-[28px] md:shadow-sm md:border md:border-[#E5ECE1]">
+        {/* Mobile back button when mobile bottom navbar is hidden */}
+        {HIDE_MOBILE_NAVBAR && (
+          <div className="md:hidden mb-4">
+            <button
+              type="button"
+              onClick={() => setActiveScreen("home")}
+              aria-label={copy.detail.backHomeAria}
+              className="inline-flex items-center gap-1.5 rounded-full bg-[#E8EFD9] hover:bg-[#dce6c5] text-[#263B29] text-[12.5px] font-bold px-3.5 py-1.5 cursor-pointer"
+            >
+              <span>←</span>
+              <span>{copy.nav.home}</span>
+            </button>
+          </div>
+        )}
+
         {/* Top Segmented Pill Toggle */}
         <div className="mx-auto w-full max-w-[270px] h-[48px] bg-[#E8EBE5] rounded-full p-1 flex items-center">
           <button
@@ -4191,13 +4237,15 @@ export default function VisitorPortalApp() {
                 lang={lang}
                 onChange={handleLanguageChange}
               />
-              <button
-                type="button"
-                onClick={() => openScannerModal("qr-claim")}
-                className="bg-[#F2C94C] hover:bg-[#e5ba38] text-[#263B29] font-extrabold text-[12px] px-3.5 py-1.5 rounded-full shadow-xs cursor-pointer transition-colors flex items-center gap-1.5"
-              >
-                <span>📷 {copy.home.scanQrButton}</span>
-              </button>
+              {!HIDE_NAVBAR_SCAN_QR && (
+                <button
+                  type="button"
+                  onClick={() => openScannerModal("qr-claim")}
+                  className="bg-[#F2C94C] hover:bg-[#e5ba38] text-[#263B29] font-extrabold text-[12px] px-3.5 py-1.5 rounded-full shadow-xs cursor-pointer transition-colors flex items-center gap-1.5"
+                >
+                  <span>📷 {copy.home.scanQrButton}</span>
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => {
@@ -4364,8 +4412,8 @@ export default function VisitorPortalApp() {
         )}
       </main>
 
-      {/* Floating Bottom Nav Pill */}
-      {showFloatingNav && renderBottomNav()}
+      {/* Floating Bottom Nav Pill (hidden non-destructively via HIDE_MOBILE_NAVBAR) */}
+      {showFloatingNav && !HIDE_MOBILE_NAVBAR && renderBottomNav()}
 
       {/* ====================================================================
           NATIVE <dialog> MODALS (All use <h1> headings & ModalDialog.tsx)
@@ -4811,7 +4859,7 @@ export default function VisitorPortalApp() {
               >
                 {copy.scanner.manualInputLabel}
               </label>
-              <div className="flex gap-2">
+              <div className="flex flex-col sm:flex-row gap-2.5 sm:gap-2">
                 <input
                   id="visitor-qr-claim-input"
                   name="claimCode"
@@ -4824,13 +4872,13 @@ export default function VisitorPortalApp() {
                   value={qrCodeInput}
                   onChange={(e) => setQrCodeInput(e.target.value)}
                   placeholder={copy.scanner.manualInputPlaceholder}
-                  className="flex-1 h-[44px] px-3 rounded-xl border border-[#D8E7D2] bg-white font-mono text-[13px] font-bold text-[#263B29]"
+                  className="w-full min-w-0 sm:flex-1 h-[44px] px-3 rounded-xl border border-[#D8E7D2] bg-white font-mono text-[13px] font-bold text-[#263B29]"
                 />
                 <button
                   type="button"
                   disabled={isClaimingQr}
                   onClick={() => handleClaimWorkerQrCode()}
-                  className="bg-[#F2C94C] hover:bg-[#e5ba38] disabled:opacity-50 text-[#263B29] font-extrabold text-[13px] px-4 rounded-xl cursor-pointer shrink-0"
+                  className="w-full sm:w-auto min-h-[44px] bg-[#F2C94C] hover:bg-[#e5ba38] disabled:opacity-50 text-[#263B29] font-extrabold text-[13px] px-4 rounded-xl cursor-pointer shrink-0"
                 >
                   {isClaimingQr ? "..." : copy.scanner.claimButton}
                 </button>

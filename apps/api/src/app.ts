@@ -65,9 +65,27 @@ const staffLoginRateLimiter = createRateLimiter({
 
 const visitorMutationRateLimiter = createRateLimiter({
     windowMs: 5 * 60 * 1000,
-    max: 80,
+    max: 250,
     message: "Terlalu banyak permintaan dalam waktu singkat. Mohon coba sebentar lagi.",
 })
+
+const visitorReadRateLimiter = createRateLimiter({
+    windowMs: 5 * 60 * 1000,
+    max: 2500,
+    message: "Terlalu banyak permintaan dalam waktu singkat. Mohon coba sebentar lagi.",
+})
+
+const visitorDbRateLimit = (
+    req: express.Request,
+    res: express.Response,
+    next: express.NextFunction
+) => {
+    if (req.method === "GET" || req.method === "HEAD" || req.method === "OPTIONS") {
+        visitorReadRateLimiter(req, res, next)
+        return
+    }
+    visitorMutationRateLimiter(req, res, next)
+}
 
 const workerOcrRateLimiter = createRateLimiter({
     windowMs: 5 * 60 * 1000,
@@ -79,8 +97,8 @@ app.use("/api/worker/auth/login", staffLoginRateLimiter)
 app.use("/api/admin/auth/login", staffLoginRateLimiter)
 app.use("/api/worker/ocr", workerOcrRateLimiter)
 app.use("/api/db/visitor-session/guest", visitorMutationRateLimiter)
-app.use("/api/db/accounts", visitorMutationRateLimiter)
-app.use("/api/db/tickets", visitorMutationRateLimiter)
+app.use("/api/db/accounts", visitorDbRateLimit)
+app.use("/api/db/tickets", visitorDbRateLimit)
 
 app.use("/api", (_req, res, next) => {
     res.setHeader("Cache-Control", "private, no-store, no-cache, must-revalidate")

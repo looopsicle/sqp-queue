@@ -269,13 +269,13 @@ export default function ManualTicketEntryPage() {
         >
           <div>
             <h3 className="text-lg font-extrabold">Input Tiket Baru</h3>
-            <p className="text-sm text-[#778274]">Kolom bertanda * wajib diisi.</p>
+            <p className="text-sm text-[#778274]">Lengkapi data tiket di bawah ini.</p>
           </div>
 
           <div className="grid gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="adm-tkt-holder" className="block text-sm font-semibold">
-                Nama pengunjung *
+                Nama pengunjung
               </label>
               <input
                 id="adm-tkt-holder"
@@ -290,7 +290,7 @@ export default function ManualTicketEntryPage() {
 
             <div>
               <label htmlFor="adm-tkt-order" className="block text-sm font-semibold">
-                Nomor tiket / Order Number {bundlingName.trim() ? "(Opsional jika Bundling)" : "*"}
+                Nomor tiket / Order Number {bundlingName.trim() ? "(Opsional jika Bundling)" : ""}
               </label>
               <input
                 id="adm-tkt-order"
@@ -333,53 +333,117 @@ export default function ManualTicketEntryPage() {
 
             <div>
               <label htmlFor="adm-tkt-attr" className="block text-sm font-semibold">
-                Aktivitas *
+                Aktivitas
               </label>
-              <select
-                id="adm-tkt-attr"
-                name="attractionId"
-                value={attraction}
-                onChange={(e) =>
-                  setAttraction(e.target.value as typeof attraction)
-                }
-                className="mt-2 w-full rounded-xl border border-[#DCE4D8] px-3 py-2.5"
-              >
-                {VISIBLE_ADMIN_ATTRACTIONS.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
+              <div className="relative mt-2">
+                <select
+                  id="adm-tkt-attr"
+                  name="attractionId"
+                  value={attraction}
+                  onChange={(e) =>
+                    setAttraction(e.target.value as typeof attraction)
+                  }
+                  className="w-full appearance-none rounded-xl border border-[#DCE4D8] bg-white py-2.5 pl-3.5 pr-11 text-sm focus:border-[#4D8B45] focus:outline-none"
+                >
+                  {VISIBLE_ADMIN_ATTRACTIONS.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#4D5E52]"
+                >
+                  <path
+                    d="M5 7.5L10 12.5L15 7.5"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </div>
             </div>
 
             <div>
               <label htmlFor="adm-tkt-qty" className="block text-sm font-semibold">
-                Jumlah peserta *
+                Jumlah peserta
               </label>
-              <input
-                id="adm-tkt-qty"
-                name="quantity"
-                required
-                min={1}
-                type="number"
-                value={quantity}
-                onChange={(e) => setQuantity(e.target.value)}
-                className="mt-2 w-full rounded-xl border border-[#DCE4D8] px-3 py-2.5"
-              />
+              <div className="mt-2 flex items-center justify-between overflow-hidden rounded-xl border border-[#DCE4D8] bg-white px-2 py-1.5">
+                <button
+                  type="button"
+                  aria-label="Kurangi jumlah peserta"
+                  onClick={() =>
+                    setQuantity((prev) =>
+                      String(Math.max(1, (parseInt(prev, 10) || 1) - 1))
+                    )
+                  }
+                  className="flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[#F5F7F2] text-base font-extrabold text-[#183F2A] transition hover:bg-[#E8EFD9]"
+                >
+                  −
+                </button>
+                <input
+                  id="adm-tkt-qty"
+                  name="quantity"
+                  required
+                  min={1}
+                  type="number"
+                  value={quantity}
+                  onChange={(e) => setQuantity(e.target.value)}
+                  className="w-full min-w-0 bg-transparent text-center text-sm font-bold text-[#111B31] [appearance:textfield] focus:outline-none [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"
+                />
+                <button
+                  type="button"
+                  aria-label="Tambah jumlah peserta"
+                  onClick={() =>
+                    setQuantity((prev) =>
+                      String(Math.max(1, (parseInt(prev, 10) || 0) + 1))
+                    )
+                  }
+                  className="flex h-8 w-9 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[#E8EFD9] text-base font-extrabold text-[#183F2A] transition hover:bg-[#dce7c6]"
+                >
+                  +
+                </button>
+              </div>
             </div>
 
             <div>
               <label htmlFor="adm-tkt-date" className="block text-sm font-semibold">
                 Tanggal berlaku
               </label>
-              <input
-                id="adm-tkt-date"
-                name="validDate"
-                type="date"
-                value={validDate}
-                onChange={(e) => setValidDate(e.target.value)}
-                className="mt-2 w-full rounded-xl border border-[#DCE4D8] px-3 py-2.5"
-              />
+              <div className="relative mt-2">
+                <input
+                  id="adm-tkt-date"
+                  name="validDate"
+                  type="date"
+                  lang="id-ID"
+                  value={validDate}
+                  onChange={(e) => setValidDate(e.target.value)}
+                  className={`w-full rounded-xl border border-[#DCE4D8] bg-white px-3.5 py-2.5 text-sm focus:border-[#4D8B45] focus:outline-none ${
+                    validDate ? "text-[#111B31]" : "text-transparent"
+                  }`}
+                />
+                {!validDate && (
+                  <span
+                    aria-hidden="true"
+                    className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-sm text-[#778274]"
+                  >
+                    Hari / Bulan / Tahun
+                  </span>
+                )}
+              </div>
+              <p className="mt-1 text-xs text-[#778274]">
+                {validDate
+                  ? new Date(`${validDate}T00:00:00`).toLocaleDateString("id-ID", {
+                      day: "numeric",
+                      month: "long",
+                      year: "numeric",
+                    })
+                  : "Format: Hari / Bulan / Tahun (mis. 25 Desember 2026)"}
+              </p>
             </div>
 
             <div className="sm:col-span-2">
@@ -431,40 +495,72 @@ export default function ManualTicketEntryPage() {
               <label htmlFor="adm-tkt-filter-attr" className="block text-xs font-bold text-[#778274]">
                 Filter Atraksi
               </label>
-              <select
-                id="adm-tkt-filter-attr"
-                name="filterAttraction"
-                value={filterAttraction}
-                onChange={(e) => setFilterAttraction(e.target.value)}
-                className="mt-1.5 w-full rounded-xl border border-[#DCE4D8] px-3 py-2.5 text-sm"
-              >
-                <option value="all">Semua Atraksi</option>
-                {VISIBLE_ADMIN_ATTRACTIONS.map((a) => (
-                  <option key={a.id} value={a.id}>
-                    {a.name}
-                  </option>
-                ))}
-              </select>
+              <div className="relative mt-1.5">
+                <select
+                  id="adm-tkt-filter-attr"
+                  name="filterAttraction"
+                  value={filterAttraction}
+                  onChange={(e) => setFilterAttraction(e.target.value)}
+                  className="w-full appearance-none rounded-xl border border-[#DCE4D8] bg-white py-2.5 pl-3.5 pr-11 text-sm focus:border-[#4D8B45] focus:outline-none"
+                >
+                  <option value="all">Semua Atraksi</option>
+                  {VISIBLE_ADMIN_ATTRACTIONS.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#4D5E52]"
+                >
+                  <path
+                    d="M5 7.5L10 12.5L15 7.5"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </div>
             </div>
             <div>
               <label htmlFor="adm-tkt-filter-src" className="block text-xs font-bold text-[#778274]">
                 Filter Sumber Input (Anti-Kecurangan)
               </label>
-              <select
-                id="adm-tkt-filter-src"
-                name="sourceFilter"
-                value={sourceFilter}
-                onChange={(e) =>
-                  setSourceFilter(e.target.value as "all" | QrCreationSource)
-                }
-                className="mt-1.5 w-full rounded-xl border border-[#DCE4D8] px-3 py-2.5 text-sm"
-              >
-                <option value="all">Semua Sumber Input</option>
-                <option value="POS_OCR">Struk POS (OCR)</option>
-                <option value="POS_MANUAL">Input Manual POS</option>
-                <option value="BUNDLING_MANUAL">Manual Bundling</option>
-                <option value="ADMIN_MANUAL">Manual Superadmin</option>
-              </select>
+              <div className="relative mt-1.5">
+                <select
+                  id="adm-tkt-filter-src"
+                  name="sourceFilter"
+                  value={sourceFilter}
+                  onChange={(e) =>
+                    setSourceFilter(e.target.value as "all" | QrCreationSource)
+                  }
+                  className="w-full appearance-none rounded-xl border border-[#DCE4D8] bg-white py-2.5 pl-3.5 pr-11 text-sm focus:border-[#4D8B45] focus:outline-none"
+                >
+                  <option value="all">Semua Sumber Input</option>
+                  <option value="POS_OCR">Struk POS (OCR)</option>
+                  <option value="POS_MANUAL">Input Manual POS</option>
+                  <option value="BUNDLING_MANUAL">Manual Bundling</option>
+                  <option value="ADMIN_MANUAL">Manual Superadmin</option>
+                </select>
+                <svg
+                  aria-hidden="true"
+                  viewBox="0 0 20 20"
+                  fill="none"
+                  className="pointer-events-none absolute right-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-[#4D5E52]"
+                >
+                  <path
+                    d="M5 7.5L10 12.5L15 7.5"
+                    stroke="currentColor"
+                    strokeWidth="1.8"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                </svg>
+              </div>
             </div>
             <div className="flex items-center gap-2 pt-1">
               <input

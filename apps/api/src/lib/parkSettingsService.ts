@@ -370,7 +370,7 @@ export async function setParkShiftPolicySettings(
         staffAccountId: staffAccountId ?? null,
         category: "QUEUE_STATUS",
         referenceCode: "SHIFT-POLICY",
-        summary: `Kebijakan auto clock-out diperbarui: ${nextPayload.autoClockOutEnabled ? "AKTIF" : "NONAKTIF"} · idle ${nextPayload.idleTimeoutMinutes} mnt · cutoff ${nextPayload.shiftCutoffTimesWib.join(", ") || "tidak diatur"}`,
+        summary: `Kebijakan auto clock-out diperbarui: ${nextPayload.autoClockOutEnabled ? "AKTIF" : "NONAKTIF"} · cutoff ${nextPayload.shiftCutoffTimesWib.join(", ") || "tidak diatur"}`,
         statusBadge: nextPayload.autoClockOutEnabled ? "ACTIVE" : "OFF",
       },
     })
@@ -500,14 +500,6 @@ export function evaluateStaffSessionShiftExpiry(input: {
     reason: "IDLE" | "SHIFT_CUTOFF" | "PARK_CLOSE";
     label?: string | undefined;
   }> = [];
-
-  const idleDeadlineMs =
-    input.lastInteractionMs + input.policy.idleTimeoutMinutes * 60_000;
-  candidates.push({
-    deadlineMs: idleDeadlineMs,
-    reason: "IDLE",
-    label: formatWibClockFromUtcMs(idleDeadlineMs),
-  });
 
   // Shift cutoffs strictly after sessionCreatedAt + 60s grace
   if (input.policy.shiftCutoffTimesWib.length > 0) {
